@@ -1,4 +1,4 @@
-"""Webcam or recorded-clip frame source."""
+"""Webcam, recorded-clip, or display frame source."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Any
 
 import cv2
+import mss
+import mss.base
 import numpy as np
 from numpy.typing import NDArray
 
@@ -13,7 +15,7 @@ from so101_aimbot.config import REPO_ROOT, load_config
 
 
 class Camera:
-    """Open a webcam index or video clip based on `configs/camera.yaml`."""
+    """Open a webcam, video clip, or monitor based on `configs/camera.yaml`."""
 
     def __init__(
         self,
@@ -32,6 +34,10 @@ class Camera:
         height = height if height is not None else int(cfg.get("height", 480))
         index = index if index is not None else int(cfg.get("index", 0))
 
+        self.cap: cv2.VideoCapture | None = None
+        self._sct: mss.base.MSS | None = None
+        self._monitor: dict[str, int] | None = None
+
         if source == "clip":
             path = Path(clip_path) if clip_path is not None else Path(str(cfg["clip_path"]))
             if not path.is_absolute():
@@ -43,10 +49,26 @@ class Camera:
             self._label = f"webcam:{index}"
             self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
             self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+        elif source == "display":
+            self._sct = mss.mss()
+            # monitors[0] is the combined desktop; 1+ are physical displays.
+            physical = self._sct.monitors[1:]
+            if index < 0 or index >= len(physical):
+                self._sct.close()
+                self._sct = None
+                raise RuntimeError(
+                    f"Monitor index {index} is out of range ({len(physical)} monitor(s) found)"
+                )
+            self._monitor = physical[index]
+            self._label = f"display:{index}"
+            width = int(self._monitor["width"])
+            height = int(self._monitor["height"])
         else:
-            raise ValueError(f"Unknown camera source: {source!r} (expected 'webcam' or 'clip')")
+            raise ValueError(
+                f"Unknown camera source: {source!r} (expected 'webcam', 'clip', or 'display')"
+            )
 
-        if not self.cap.isOpened():
+        if self.cap is not None and not self.cap.isOpened():
             raise RuntimeError(f"Could not open camera source {self._label}")
 
         self.width = width
@@ -54,6 +76,12 @@ class Camera:
         self.source = source
 
     def read(self) -> NDArray[np.uint8]:
+        if self.source == "display":
+            assert self._sct is not None and self._monitor is not None
+            bgra = np.asarray(self._sct.grab(self._monitor))
+            return cv2.cvtColor(bgra, cv2.COLOR_BGRA2BGR)
+
+        assert self.cap is not None
         success, frame = self.cap.read()
         if not success or frame is None:
             if self.source == "clip":
@@ -69,15 +97,22 @@ class Camera:
         Webcam drivers queue several frames. After a long blocking move/click,
         a plain ``read()`` can return an image captured mid-motion. Drain the
         queue so the next shot is planned from the post-click game state.
+        A display grab is already the current framebuffer, so it is not drained.
         """
         if self.source == "webcam":
+            assert self.cap is not None
             for _ in range(max(0, drain)):
                 if not self.cap.grab():
                     break
         return self.read()
 
     def release(self) -> None:
-        self.cap.release()
+        if self.cap is not None:
+            self.cap.release()
+            self.cap = None
+        if self._sct is not None:
+            self._sct.close()
+            self._sct = None
 
     def __enter__(self) -> Camera:
         return self

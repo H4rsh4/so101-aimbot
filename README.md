@@ -10,7 +10,7 @@ Requires [Pixi](https://pixi.prefix.dev/latest/)
 pixi install
 ```
 
-The frame source is `configs/camera.yaml`. It defaults to a recorded clip (`clips/clip-1.mp4`). Set `source: webcam` to use a live camera.
+The frame source is `configs/camera.yaml`. Use `source: clip` with `clip_path` for a recording, `source: webcam` for a live camera, or `source: display` to capture a monitor. For display, `index` selects the monitor (`0` is the first, `1` the second).
 
 Update `port` and `robot_id` in `configs/robot.yaml`
 

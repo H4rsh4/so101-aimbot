@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+# temporary work around
+import os
+os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
+
 import argparse
 
 from so101_aimbot.control import ArmController, MouseController

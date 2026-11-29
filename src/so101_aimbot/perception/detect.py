@@ -17,7 +17,7 @@ def detect_targets(
     *,
     config: dict[str, Any] | None = None,
 ) -> list[Target]:
-    """Find bright purple target circles in the (warped) game frame.
+    """Find bright purple target circles in a game frame.
 
     Magenta pixels are segmented in HSV, then each blob center is a local peak
     of the distance transform so touching spheres stay separate.
@@ -95,7 +95,7 @@ def detect_cursor(
     *,
     config: dict[str, Any] | None = None,
 ) -> CursorState | None:
-    """Estimate the crosshair position in the (warped) game frame.
+    """Estimate the crosshair position in a game frame.
 
     The reticle is a small unsaturated plus. Sphere highlights are bright too,
     but they are round and saturated, so a plus-shape score on a whiteness

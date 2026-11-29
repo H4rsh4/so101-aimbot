@@ -62,18 +62,19 @@ class Pipeline:
 
     def perceive(self, frame: NDArray[np.uint8]) -> tuple[FrameBundle, PerceptionResult]:
         """Detect the cursor and targets, then choose the nearest target."""
-        if self._corners is None:
-            self._corners = find_game_corners(frame, config=self.perception_config)
-
+        warp = bool(self.perception_config.get("perspective_warp", True))
         warped: NDArray[np.uint8] | None = None
         work = frame
-        if self._corners is not None:
-            size = (
-                int(self.perception_config.get("warp_width", 960)),
-                int(self.perception_config.get("warp_height", 540)),
-            )
-            warped = warp_game_region(frame, self._corners, size=size)
-            work = warped
+        if warp:
+            if self._corners is None:
+                self._corners = find_game_corners(frame, config=self.perception_config)
+            if self._corners is not None:
+                size = (
+                    int(self.perception_config.get("warp_width", 960)),
+                    int(self.perception_config.get("warp_height", 540)),
+                )
+                warped = warp_game_region(frame, self._corners, size=size)
+                work = warped
 
         targets = detect_targets(work, config=self.perception_config)
         cursor = detect_cursor(work, config=self.perception_config)

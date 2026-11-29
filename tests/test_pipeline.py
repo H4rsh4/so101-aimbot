@@ -53,6 +53,46 @@ def test_run_once_moves_in_planned_direction_without_early_click(
     assert mouse.events == [move]
 
 
+def test_perceive_skips_perspective_warp_when_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_corners(*_args: object, **_kwargs: object) -> np.ndarray:
+        raise AssertionError("corner search should not run")
+
+    def fail_warp(*_args: object, **_kwargs: object) -> np.ndarray:
+        raise AssertionError("perspective warp should not run")
+
+    seen: dict[str, tuple[int, ...]] = {}
+
+    def targets(frame: np.ndarray, **_kwargs: object) -> list[Target]:
+        seen["targets"] = frame.shape
+        return [Target(4.0, 5.0, radius_px=3.0)]
+
+    def cursor(frame: np.ndarray, **_kwargs: object) -> CursorState:
+        seen["cursor"] = frame.shape
+        return CursorState(1.0, 2.0)
+
+    monkeypatch.setattr("so101_aimbot.pipeline.find_game_corners", fail_corners)
+    monkeypatch.setattr("so101_aimbot.pipeline.warp_game_region", fail_warp)
+    monkeypatch.setattr("so101_aimbot.pipeline.detect_targets", targets)
+    monkeypatch.setattr("so101_aimbot.pipeline.detect_cursor", cursor)
+
+    pipeline = Pipeline(
+        perception_config={"perspective_warp": False},
+        robot_config={},
+        actuate=False,
+    )
+    frame = np.zeros((20, 30, 3), dtype=np.uint8)
+    bundle, result = pipeline.perceive(frame)
+
+    assert bundle.warped is None
+    assert np.shares_memory(bundle.raw, frame)
+    assert seen == {"targets": frame.shape, "cursor": frame.shape}
+    assert result.targets == [Target(4.0, 5.0, radius_px=3.0)]
+    assert result.cursor == CursorState(1.0, 2.0)
+    assert result.selected == Target(4.0, 5.0, radius_px=3.0)
+
+
 def test_run_once_does_nothing_without_cursor_or_target(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

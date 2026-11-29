@@ -1,6 +1,9 @@
-# Frame source for perception. Use "clip" for offline CV; "webcam" for live.
-source: webcam
+# Frame source for perception.
+# "clip" for offline CV, "webcam" for a live camera, "display" for a monitor.
+# For display, index is the monitor: 0 is the first, 1 the second.
+# width and height apply to webcam only; display uses the monitor's native size.
+source: display
 index: 0
-width: 1280
-height: 720
+width: 1920
+height: 1080
 clip_path: clips/clip-2.mp4

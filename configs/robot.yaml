@@ -4,14 +4,14 @@ robot_id: team-11
 urdf_path: assets/so101/so101_new_calib.urdf
 target_frame: gripper_frame_link
 home_arm_deg:
-- 4.483516483516484
-- 34.72527472527472
-- 68.74725274725274
-- -95.12087912087912
-- -0.21978021978021978
+- -5.978021978021978
+- 38.637362637362635
+- 68.04395604395604
+- -99.07692307692308
+- -0.13186813186813187
 max_radius_mm: 120.0
 lift_mm: 50.0
-position_tolerance_mm: 0.8
+position_tolerance_mm: 2
 motion:
   dt_s: 0.01
   max_velocity_deg_s:
@@ -30,8 +30,8 @@ motion:
   - 1080.0
   - 1080.0
 gripper:
-  open: 19.5
-  closed: 1.3571428571428572
+  open: 4.748603351955307
+  closed: 0.4888268156424581
   click_hold_s: 0.1
 pid:
   enabled: true
