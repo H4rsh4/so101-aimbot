@@ -1,6 +1,4 @@
-# Mouse sensor counts per inch and native game resolution. The planner converts
-# these into cursor pixels per millimeter in the warped perception frame.
-cpi: 800
-sensitivity: 0.2
-game_width: 1920
-game_height: 1080
+# Cursor pixels produced by one inch of physical mouse travel.
+# Measured with CPI and in-game sensitivity held fixed.
+# 1 inch of pad travel moves the cursor 800 pixels on both axes.
+cursor_px_per_inch: 170

@@ -1,9 +1,9 @@
 # Tuned on a camera recording of a monitor running Gridshot (see clips/).
 # Target sizes and the crosshair kernel are in pixel units at reference_height.
 # Set perspective_warp to false to detect on the original frame (for example a
-# display capture) instead of the flattened game region. Mouse millimetres still
-# use warp_width and warp_height as that pixel frame, so set them to the image
-# size when the warp is off.
+# display capture) instead of the flattened game region. Cursor pixels from
+# either frame convert to mouse millimetres with configs/mouse.yaml; warp size
+# is only the flattened image size.
 perspective_warp: false
 
 warp_width: 1920
@@ -31,6 +31,8 @@ close_ksize: 11
 max_scene_value: 165
 min_target_radius_px: 7.0
 max_target_radius_px: 100.0
+# Inscribed core radius is smaller than the rendered sphere. 1.6 reaches the rim.
+target_radius_scale: 1.6
 min_peak_separation_px: 18.0
 border_margin_px: 8
 max_targets: 6

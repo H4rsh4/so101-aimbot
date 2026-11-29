@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -21,49 +21,105 @@ class MouseCursorCalibration:
     px_per_mm_y: float = 1.0
 
 
-def px_per_mm_warped(
-    cpi: float,
-    sensitivity: float,
-    game_pixels: int,
-    warp_pixels: int,
-) -> float:
-    """Calculate cursor pixels per pad millimetre in one warped-frame axis."""
-    if cpi <= 0.0:
-        raise ValueError("cpi must be positive")
-    if sensitivity <= 0.0:
-        raise ValueError("sensitivity must be positive")
-    if game_pixels <= 0:
-        raise ValueError("game_pixels must be positive")
-    if warp_pixels <= 0:
-        raise ValueError("warp_pixels must be positive")
-    return (float(cpi) / 25.4) * float(sensitivity) * (
-        float(warp_pixels) / float(game_pixels)
-    )
+MM_PER_INCH = 25.4
+
+_OBSOLETE_MOUSE_KEYS = ("cpi", "dpi", "sensitivity", "game_width", "game_height")
 
 
-def load_mouse_calibration() -> MouseCursorCalibration:
-    """Build the mouse-to-cursor scale from mouse and perception configs."""
-    mouse = load_config("mouse")
-    perception = load_config("perception")
-    # "DPI" is retained as a compatibility fallback for older config files.
-    cpi = float(mouse.get("cpi", mouse.get("dpi", 0.0)))
-    if cpi <= 0.0:
-        raise ValueError("mouse config must contain a positive cpi")
-    sensitivity = float(mouse["sensitivity"])
+def px_per_mm_from_inch(cursor_px_per_inch: float) -> float:
+    """Cursor pixels per pad millimetre from a measured pixels-per-inch gain."""
+    if cursor_px_per_inch <= 0.0:
+        raise ValueError("cursor_px_per_inch must be positive")
+    return float(cursor_px_per_inch) / MM_PER_INCH
+
+
+def cursor_px_per_inch_from_travel(mouse_mm: float, cursor_px: float) -> float:
+    """Pixels per inch from one straight move: pad millimetres and cursor pixels."""
+    if mouse_mm <= 0.0:
+        raise ValueError("mouse_mm must be positive")
+    pixels = abs(float(cursor_px))
+    if pixels <= 0.0:
+        raise ValueError("cursor_px must be non-zero")
+    return pixels / float(mouse_mm) * MM_PER_INCH
+
+
+def load_mouse_calibration(mouse_yaml: Path | None = None) -> MouseCursorCalibration:
+    """Build the mouse-to-cursor scale from ``configs/mouse.yaml``.
+
+    The scale is the measured cursor travel per inch of mouse-pad travel.
+    Perception pixel deltas are already in that cursor frame, so game and
+    warp resolutions are not part of the conversion.
+    """
+    mouse = _load_mouse_yaml(mouse_yaml)
+    per_inch = mouse.get("cursor_px_per_inch")
+    per_inch_x = mouse.get("cursor_px_per_inch_x", per_inch)
+    per_inch_y = mouse.get("cursor_px_per_inch_y", per_inch)
+    if per_inch_x is None or per_inch_y is None:
+        raise ValueError(
+            "mouse config must set cursor_px_per_inch "
+            "(cursor pixels per inch of mouse travel)"
+        )
     return MouseCursorCalibration(
-        px_per_mm_x=px_per_mm_warped(
-            cpi,
-            sensitivity,
-            int(mouse["game_width"]),
-            int(perception["warp_width"]),
-        ),
-        px_per_mm_y=px_per_mm_warped(
-            cpi,
-            sensitivity,
-            int(mouse["game_height"]),
-            int(perception["warp_height"]),
-        ),
+        px_per_mm_x=px_per_mm_from_inch(float(per_inch_x)),
+        px_per_mm_y=px_per_mm_from_inch(float(per_inch_y)),
     )
+
+
+def set_cursor_px_per_inch(
+    cursor_px_per_inch_x: float,
+    cursor_px_per_inch_y: float | None = None,
+    *,
+    mouse_yaml: Path | None = None,
+) -> MouseCursorCalibration:
+    """Write the measured cursor gain into ``configs/mouse.yaml`` and return it."""
+    per_inch_y = (
+        float(cursor_px_per_inch_x)
+        if cursor_px_per_inch_y is None
+        else float(cursor_px_per_inch_y)
+    )
+    calibration = MouseCursorCalibration(
+        px_per_mm_x=px_per_mm_from_inch(float(cursor_px_per_inch_x)),
+        px_per_mm_y=px_per_mm_from_inch(per_inch_y),
+    )
+    path = _mouse_yaml_path(mouse_yaml)
+    existing = _load_mouse_yaml(path) if path.is_file() else {}
+    stale = (
+        *_OBSOLETE_MOUSE_KEYS,
+        "cursor_px_per_inch",
+        "cursor_px_per_inch_x",
+        "cursor_px_per_inch_y",
+    )
+    for key in stale:
+        existing.pop(key, None)
+    if cursor_px_per_inch_y is None or float(cursor_px_per_inch_x) == per_inch_y:
+        existing["cursor_px_per_inch"] = float(cursor_px_per_inch_x)
+    else:
+        existing["cursor_px_per_inch_x"] = float(cursor_px_per_inch_x)
+        existing["cursor_px_per_inch_y"] = per_inch_y
+    _write_mouse_yaml(path, existing)
+    return calibration
+
+
+def set_cursor_scale_from_travel(
+    mouse_mm_x: float,
+    cursor_px_x: float,
+    mouse_mm_y: float | None = None,
+    cursor_px_y: float | None = None,
+    *,
+    mouse_yaml: Path | None = None,
+) -> MouseCursorCalibration:
+    """Calibrate from a measured pad move and the cursor pixels it produced.
+
+    Pass only the x pair to use the same gain on both axes. Pass y as well
+    when horizontal and vertical sensitivity differ.
+    """
+    per_inch_x = cursor_px_per_inch_from_travel(mouse_mm_x, cursor_px_x)
+    per_inch_y = None
+    if mouse_mm_y is not None or cursor_px_y is not None:
+        if mouse_mm_y is None or cursor_px_y is None:
+            raise ValueError("mouse_mm_y and cursor_px_y must be set together")
+        per_inch_y = cursor_px_per_inch_from_travel(mouse_mm_y, cursor_px_y)
+    return set_cursor_px_per_inch(per_inch_x, per_inch_y, mouse_yaml=mouse_yaml)
 
 
 def load_calibration() -> MouseCursorCalibration:
@@ -224,9 +280,44 @@ def _merge_robot_yaml(path: Path, updates: dict[str, Any]) -> None:
         yaml.safe_dump(existing, f, default_flow_style=False, sort_keys=False)
 
 
-def save_cursor_calibration(cal: MouseCursorCalibration) -> Path:
-    """Persist mouse↔cursor scale to ``configs/mouse_cursor_calibration.yaml``."""
-    path = CONFIG_DIR / "mouse_cursor_calibration.yaml"
-    with path.open("w") as f:
-        yaml.safe_dump(asdict(cal), f, default_flow_style=False)
+def save_cursor_calibration(
+    cal: MouseCursorCalibration,
+    *,
+    mouse_yaml: Path | None = None,
+) -> Path:
+    """Persist mouse↔cursor scale as cursor pixels per inch in ``mouse.yaml``."""
+    set_cursor_px_per_inch(
+        cal.px_per_mm_x * MM_PER_INCH,
+        cal.px_per_mm_y * MM_PER_INCH,
+        mouse_yaml=mouse_yaml,
+    )
+    return _mouse_yaml_path(mouse_yaml)
+
+
+def _mouse_yaml_path(mouse_yaml: Path | None) -> Path:
+    path = Path(mouse_yaml) if mouse_yaml is not None else CONFIG_DIR / "mouse.yaml"
+    if not path.is_absolute():
+        path = REPO_ROOT / path
     return path
+
+
+def _load_mouse_yaml(mouse_yaml: Path | None) -> dict[str, Any]:
+    if mouse_yaml is None:
+        return load_config("mouse")
+    path = _mouse_yaml_path(mouse_yaml)
+    if not path.is_file():
+        raise FileNotFoundError(f"Config not found: {path}")
+    with path.open() as f:
+        loaded = yaml.safe_load(f)
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _write_mouse_yaml(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = (
+        "# Cursor pixels produced by one inch of physical mouse travel.\n"
+        "# Measured with CPI and in-game sensitivity held fixed.\n"
+    )
+    with path.open("w") as f:
+        f.write(header)
+        yaml.safe_dump(data, f, default_flow_style=False, sort_keys=False)

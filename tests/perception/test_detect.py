@@ -41,6 +41,20 @@ def test_detect_targets_finds_three_magenta_circles() -> None:
     assert all(14.0 <= target.radius_px <= 22.0 for target in targets)
 
 
+def test_detect_targets_scales_radius_out_to_the_visible_sphere() -> None:
+    frame = np.full((540, 960, 3), (40, 30, 20), dtype=np.uint8)
+    magenta = tuple(int(c) for c in cv2.cvtColor(np.uint8([[[150, 200, 220]]]), cv2.COLOR_HSV2BGR)[0, 0])
+    cv2.circle(frame, (480, 270), 18, magenta, thickness=-1)
+
+    core = _perception_config()
+    expanded = {**core, "target_radius_scale": 1.6}
+    raw = detect_targets(frame, config=core)
+    scaled = detect_targets(frame, config=expanded)
+    assert len(raw) == 1 and len(scaled) == 1
+    assert scaled[0].radius_px == raw[0].radius_px * 1.6
+    assert scaled[0].radius_px > raw[0].radius_px
+
+
 def test_detect_targets_ignores_small_noise() -> None:
     frame = np.full((540, 960, 3), (40, 30, 20), dtype=np.uint8)
     magenta = tuple(int(c) for c in cv2.cvtColor(np.uint8([[[150, 180, 200]]]), cv2.COLOR_HSV2BGR)[0, 0])
@@ -84,6 +98,7 @@ def _perception_config() -> dict:
         "max_scene_value": 165,
         "min_target_radius_px": 7.0,
         "max_target_radius_px": 28.0,
+        "target_radius_scale": 1.0,
         "min_peak_separation_px": 18.0,
         "border_margin_px": 8,
         "max_targets": 6,

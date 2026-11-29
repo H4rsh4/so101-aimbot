@@ -39,7 +39,8 @@ def _draw_result(frame: np.ndarray, result: PerceptionResult) -> np.ndarray:
     for target in result.targets:
         center = (int(round(target.x)), int(round(target.y)))
         color = (0, 255, 255) if result.selected is target else (0, 255, 0)
-        cv2.circle(view, center, 14, color, 2)
+        radius = max(1, int(round(target.radius_px)))
+        cv2.circle(view, center, radius, color, 2)
     if result.cursor is not None:
         cursor = (int(round(result.cursor.x)), int(round(result.cursor.y)))
         cv2.drawMarker(view, cursor, (0, 0, 255), cv2.MARKER_CROSS, 24, 2)

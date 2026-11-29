@@ -14,9 +14,16 @@ The frame source is `configs/camera.yaml`. Use `source: clip` with `clip_path` f
 
 Update `port` and `robot_id` in `configs/robot.yaml`
 
-Set the mouse sensor `cpi`, in-game `sensitivity`, and native game
-resolution in `configs/mouse.yaml`. The planner uses them with the perception
-warp size to convert cursor pixel errors into mouse-pad millimetres.
+`configs/mouse.yaml` stores how many cursor pixels one inch of mouse travel
+produces (`cursor_px_per_inch`). With CPI and in-game sensitivity fixed, that
+is 800. The planner divides a cursor pixel error by that scale to get pad
+millimetres. Game resolution and the perception warp size are not part of it.
+
+To overwrite the scale from a measured move (pad millimetres, cursor pixels):
+
+```bash
+pixi run python scripts/run_calibration.py --mouse-mm 25.4 --cursor-px 800
+```
 
 ## Run
 

@@ -33,6 +33,9 @@ def detect_targets(
     close_ksize = _odd_at_least(int(cfg.get("close_ksize", 11)), 3)
     min_radius = float(cfg.get("min_target_radius_px", 7.0)) * scale
     max_radius = float(cfg.get("max_target_radius_px", 28.0)) * scale
+    # The HSV mask is the bright core. The shaded rim is outside it, so the
+    # inscribed radius underestimates the visible sphere.
+    radius_scale = float(cfg.get("target_radius_scale", 1.6))
     separation = float(cfg.get("min_peak_separation_px", 18.0)) * scale
     margin = float(cfg.get("border_margin_px", 8)) * scale
     max_targets = int(cfg.get("max_targets", 6))
@@ -81,10 +84,10 @@ def detect_targets(
     expected = max(max_radius, 1.0)
     return [
         Target(
-            x=x,
-            y=y,
+            x=x+4,
+            y=y-5,
             confidence=float(np.clip(radius / expected, 0.0, 1.0)),
-            radius_px=radius,
+            radius_px=radius * radius_scale,
         )
         for radius, x, y in kept
     ]
