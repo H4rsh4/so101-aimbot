@@ -84,8 +84,8 @@ def detect_targets(
     expected = max(max_radius, 1.0)
     return [
         Target(
-            x=x+4,
-            y=y-5,
+            x=x,
+            y=y,
             confidence=float(np.clip(radius / expected, 0.0, 1.0)),
             radius_px=radius * radius_scale,
         )

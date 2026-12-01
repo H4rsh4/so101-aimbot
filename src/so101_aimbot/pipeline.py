@@ -115,6 +115,9 @@ class Pipeline:
         frames, perception = self.perceive(frame)
         command = self.plan_perception(perception)
         if command is not None:
+            if abs(command.dx) <= 3.5 and abs(command.dy) <= 3.5:
+                command.click = True
+            
             self.execute(command)
         return PipelineStep(frames=frames, perception=perception, command=command)
 

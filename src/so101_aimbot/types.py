@@ -34,7 +34,7 @@ class FrameBundle:
     warped: NDArray[np.uint8] | None = None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=False, slots=True)
 class MouseCommand:
     """Relative mouse motion on the pad, plus optional click."""
 
