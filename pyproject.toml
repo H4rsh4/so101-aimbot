@@ -7,7 +7,6 @@ requires-python = ">=3.12"
 dependencies = [
     "lerobot[feetech]>=0.6.0",
     "mss>=9.0",
-    "opencv-python>=5.0.0",
     "pyyaml>=6.0",
     "ruckig>=0.19.4",
     "numpy>=2.0,<2.3"
@@ -33,6 +32,7 @@ platforms = ["linux-64", "osx-arm64", "win-64"]
 python = "3.12.*"
 pinocchio = ">=4.1.0,<5"
 pytest = ">=9.2.0,<10"
+opencv = ">=4.10.0,<5"
 
 [tool.pixi.constraints]
 numpy = ">=2.0,<2.3"
