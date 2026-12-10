@@ -59,6 +59,7 @@ class MouseController:
         # the most recent move_polar / move_xy_mm call.
         self.last_traj_s = 0.0
         self.last_settle_s = 0.0
+        self.last_ik_s = 0.0
         # True when the most recent move_mouse_mm re-homed before sliding.
         self.last_rehomed = False
         self.virtual_click = bool(self.config.get("virtual_click", False))
@@ -109,6 +110,7 @@ class MouseController:
 
         self.last_traj_s = 0.0
         self.last_settle_s = 0.0
+        self.last_ik_s = 0.0
         resets = 0
         while remaining > self.position_tolerance_mm:
             # Plan from the servo goals, not the measured joints: the servos
@@ -151,6 +153,7 @@ class MouseController:
         """
         self.last_traj_s = 0.0
         self.last_settle_s = 0.0
+        self.last_ik_s = 0.0
         self.last_rehomed = False
         if math.hypot(forward_mm, left_mm) <= self.position_tolerance_mm:
             return
@@ -233,11 +236,13 @@ class MouseController:
             target[:2] += self.home_xyz_mm[:2]
 
         current_arm = self.arm.commanded_arm
+        ik_started = time.perf_counter()
         target_active = self.kinematics.inverse(
             target,
             initial_deg=current_arm[:4] if initial_deg is None else initial_deg,
             tolerance_mm=self.position_tolerance_mm,
         )
+        self.last_ik_s += time.perf_counter() - ik_started
 
         def command(active_deg: list[float]) -> None:
             self.arm.move_arm([*active_deg, self.wrist_roll_deg])

@@ -33,6 +33,8 @@ from so101_aimbot.perception.detect import (
 from so101_aimbot.perception.preprocess import find_game_corners, warp_game_region
 from so101_aimbot.perception.select import select_nearest_target
 from so101_aimbot.planning.trajectory import plan_mouse_command
+from so101_aimbot.async_log import AsyncLogger
+from so101_aimbot.eval.events import BenchEventCallback
 from so101_aimbot.types import (
     CursorState,
     FrameBundle,
@@ -191,6 +193,7 @@ class Pipeline:
         perception_config: dict[str, Any] | None = None,
         robot_config: dict[str, Any] | None = None,
         actuate: bool = False,
+        event_callback: BenchEventCallback | None = None,
     ) -> None:
         self.perception_config = (
             perception_config if perception_config is not None else load_config("perception")
@@ -198,6 +201,7 @@ class Pipeline:
         self.robot_config = (
             robot_config if robot_config is not None else load_config("robot")
         )
+        self.logger = AsyncLogger(event_callback)
         self.mouse = mouse
         if self.mouse is None and arm is not None:
             self.mouse = MouseController(arm, config=self.robot_config)
@@ -365,6 +369,8 @@ class Pipeline:
             remaining = None if deadline is None else max(0.0, deadline - time.perf_counter())
             thread.join(remaining)
         self._threads = []
+        remaining = None if deadline is None else max(0.0, deadline - time.perf_counter())
+        self.logger.flush(remaining)
 
     @property
     def running(self) -> bool:
@@ -376,6 +382,12 @@ class Pipeline:
     def raise_if_failed(self) -> None:
         if self.shared.error is not None:
             raise self.shared.error
+
+    def emit_bench_event(self, event_kind: str, /, **fields: float | int | str | bool) -> None:
+        self.logger.event(event_kind, fields)
+
+    def log(self, message: str) -> None:
+        self.logger.log(message)
 
 
 class PerceptionWorker(threading.Thread):
@@ -396,6 +408,7 @@ class PerceptionWorker(threading.Thread):
                 shared.kick.clear()
                 captured_at = time.perf_counter()
                 frame = camera.read_latest(drain=1)
+                capture_ms = 1e3 * (time.perf_counter() - captured_at)
                 seq += 1
                 snap = Snapshot(
                     seq=seq,
@@ -407,8 +420,20 @@ class PerceptionWorker(threading.Thread):
                 if shared.kick.is_set():
                     # The arm finished moving or clicked after this frame was
                     # grabbed, so full detection on it would be stale.
+                    self.pipeline.emit_bench_event(
+                        "frame", seq=seq, capture_ms=capture_ms, skipped=True
+                    )
                     continue
+                perceive_started = time.perf_counter()
                 _, perception = self.pipeline.perceive(frame)
+                self.pipeline.emit_bench_event(
+                    "frame",
+                    seq=seq,
+                    capture_ms=capture_ms,
+                    detect_ms=1e3 * (time.perf_counter() - perceive_started),
+                    n_targets=len(perception.targets),
+                    skipped=False,
+                )
                 shared.publish(dataclasses.replace(snap, perception=perception))
         except BaseException as error:  # noqa: BLE001
             shared.fail(error)
@@ -445,16 +470,18 @@ class ControlWorker(threading.Thread):
         self._target_count = 0
         self._respawn_expect = 0
         self.stats = RunStats()
+        self._target = _TargetTimer()
 
     def run(self) -> None:
         self.stats = RunStats()
+        self._target = _TargetTimer()
         try:
             while not self.pipeline.shared.stop.is_set():
                 self._step()
         except BaseException as error:  # noqa: BLE001
             self.pipeline.shared.fail(error)
         finally:
-            print(self.stats.summary())
+            self.pipeline.log(self.stats.summary())
 
     def _step(self) -> None:
         # Right after a click the hit sphere can still be on screen, so the
@@ -476,7 +503,7 @@ class ControlWorker(threading.Thread):
             if perception is None:
                 return
 
-        command = self.pipeline.plan_perception(perception)
+        command = self._plan(perception)
         if command is None:
             return
         if command.click:
@@ -494,7 +521,7 @@ class ControlWorker(threading.Thread):
                 self._click("verified on target")
                 return
             assert snap.perception is not None
-            command = self.pipeline.plan_perception(snap.perception)
+            command = self._plan(snap.perception)
             if command is None:
                 # The target vanished (timed out or was hit); start over.
                 return
@@ -503,7 +530,8 @@ class ControlWorker(threading.Thread):
                 return
             if attempt >= self.max_corrections:
                 self.stats.aborted += 1
-                print("abort (off target after move)")
+                self._finish_target("aborted")
+                self.pipeline.log("abort (off target after move)")
                 return
             self._move(command, snap.perception, snap, label="  correct")
 
@@ -533,6 +561,7 @@ class ControlWorker(threading.Thread):
         """
         shared = self.pipeline.shared
         after = shared.motion_done_at + self.frame_delay_s
+        wait_started = time.perf_counter()
         snap = shared.wait_for(after=after, min_seq=self._min_seq)
         if snap is None:
             return None
@@ -540,6 +569,7 @@ class ControlWorker(threading.Thread):
             snap = shared.wait_for(after=after, min_seq=snap.seq, full=True)
             if snap is None:
                 return None
+        self._target.wait_s += time.perf_counter() - wait_started
         self._min_seq = snap.seq + 1
         if snap.perception is not None and not self._just_clicked:
             self._target_count = len(snap.perception.targets)
@@ -576,13 +606,46 @@ class ControlWorker(threading.Thread):
         target = perception.selected
         assert cursor is not None and target is not None
         latency_s = time.perf_counter() - snap.captured_at
+        move_started = time.perf_counter()
         self.pipeline.execute(MouseCommand(dx=command.dx, dy=command.dy))
+        move_s = time.perf_counter() - move_started
         shared = self.pipeline.shared
         shared.motion_done_at = time.perf_counter()
         shared.kick.set()
         mouse = self.pipeline.mouse
         rehomed = bool(getattr(mouse, "last_rehomed", False))
-        print(
+        ik_s = float(getattr(mouse, "last_ik_s", 0.0))
+        settle_s = float(getattr(mouse, "last_settle_s", 0.0))
+        motion_s = max(0.0, move_s - ik_s - settle_s)
+        dist_px = math.hypot(target.x - cursor.x, target.y - cursor.y)
+        dist_mm = math.hypot(command.dx, command.dy)
+
+        rec = self._target
+        is_first = rec.moves == 0
+        if is_first:
+            rec.first_move_px = dist_px
+            rec.first_move_mm = dist_mm
+            rec.reaction_s = latency_s
+            rec.target_radius_px = target.radius_px
+        elif rec.moves == 1:
+            rec.first_residual_px = dist_px
+        rec.moves += 1
+        rec.plan_s += ik_s
+        rec.motion_s += motion_s
+        rec.settle_s += settle_s
+        rec.rehomes += int(rehomed)
+        self.pipeline.emit_bench_event(
+            "move",
+            kind="first" if is_first else "correction",
+            dist_px=dist_px,
+            dist_mm=dist_mm,
+            frame_age_ms=1e3 * latency_s,
+            ik_ms=1e3 * ik_s,
+            motion_ms=1e3 * motion_s,
+            settle_ms=1e3 * settle_s,
+            rehomed=rehomed,
+        )
+        self.pipeline.log(
             f"{label} "
             f"px=({target.x - cursor.x:+.1f}, {target.y - cursor.y:+.1f}) "
             f"mm=({command.dx:+.2f}, {command.dy:+.2f})"
@@ -595,15 +658,53 @@ class ControlWorker(threading.Thread):
             self.stats.traj_s += mouse.last_traj_s
             self.stats.settle_s += mouse.last_settle_s
 
+    def _plan(self, perception: PerceptionResult) -> MouseCommand | None:
+        started = time.perf_counter()
+        command = self.pipeline.plan_perception(perception)
+        self._target.plan_s += time.perf_counter() - started
+        return command
+
     def _click(self, reason: str) -> None:
+        click_started = time.perf_counter()
         self.pipeline.execute(
             MouseCommand(dx=0.0, dy=0.0, click=True),
             on_pressed=self._on_pressed,
         )
-        self.stats.record_click(time.perf_counter())
+        now = time.perf_counter()
+        self._target.click_s += now - click_started
+        self.stats.record_click(now)
         if reason == "center on target":
             self.stats.center_clicks += 1
-        print(f"click ({reason})")
+        self._finish_target("hit", reason=reason)
+        self.pipeline.log(f"click ({reason})")
+
+    def _finish_target(self, outcome: str, *, reason: str = "") -> None:
+        """Report the finished target's time budget and start timing the next."""
+        rec = self._target
+        now = time.perf_counter()
+        cycle_s = now - rec.started_at
+        accounted = rec.wait_s + rec.plan_s + rec.motion_s + rec.settle_s + rec.click_s
+        self.pipeline.emit_bench_event(
+            "target",
+            outcome=outcome,
+            reason=reason,
+            cycle_ms=1e3 * cycle_s,
+            wait_ms=1e3 * rec.wait_s,
+            plan_ms=1e3 * rec.plan_s,
+            motion_ms=1e3 * rec.motion_s,
+            settle_ms=1e3 * rec.settle_s,
+            click_ms=1e3 * rec.click_s,
+            other_ms=1e3 * max(0.0, cycle_s - accounted),
+            moves=rec.moves,
+            corrections=max(0, rec.moves - 1),
+            rehomes=rec.rehomes,
+            first_move_px=rec.first_move_px,
+            first_move_mm=rec.first_move_mm,
+            first_residual_px=rec.first_residual_px,
+            target_radius_px=rec.target_radius_px,
+            reaction_ms=1e3 * rec.reaction_s,
+        )
+        self._target = _TargetTimer(started_at=now)
 
     def _on_pressed(self) -> None:
         shared = self.pipeline.shared
@@ -613,6 +714,30 @@ class ControlWorker(threading.Thread):
         self._just_clicked = True
         self._respawn_expect = self._target_count
         shared.kick.set()
+
+
+@dataclass(slots=True)
+class _TargetTimer:
+    """Where the control thread's time went since the previous target ended.
+
+    Phases are exclusive, so they sum (with ``other``) to the cycle time.
+    ``first_residual_px`` is the offset still left after the first move, or
+    -1 when no correction was needed.
+    """
+
+    started_at: float = dataclasses.field(default_factory=time.perf_counter)
+    wait_s: float = 0.0
+    plan_s: float = 0.0
+    motion_s: float = 0.0
+    settle_s: float = 0.0
+    click_s: float = 0.0
+    moves: int = 0
+    rehomes: int = 0
+    first_move_px: float = 0.0
+    first_move_mm: float = 0.0
+    first_residual_px: float = -1.0
+    target_radius_px: float = 0.0
+    reaction_s: float = 0.0
 
 
 def _offsets_agree(

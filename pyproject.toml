@@ -23,6 +23,7 @@ packages = ["src/so101_aimbot"]
 [dependency-groups]
 dev = [
     "pytest>=8.0",
+    "matplotlib>=3.8",
 ]
 
 [tool.pixi.workspace]
@@ -41,6 +42,7 @@ packaging = ">=24.2,<26.0"
 
 [tool.pixi.pypi-dependencies]
 so101-aimbot = { path = ".", editable = true }
+matplotlib = ">=3.8"
 
 [tool.pixi.environments]
 default = { solve-group = "default" }
@@ -55,3 +57,5 @@ test = "pytest"
 [tool.pixi.tasks]
 main = "python main.py"
 perception = "python scripts/run_perception.py"
+gridshot-bench = "python -m so101_aimbot.eval.run_gridshot_bench"
+bench-report = "python -m so101_aimbot.eval.report"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from so101_aimbot.eval.events import BenchEvent
 from so101_aimbot.pipeline import ControlWorker, Pipeline, Snapshot
 from so101_aimbot.planning.calibrate import pixel_delta_to_mouse_mm
 from so101_aimbot.types import CursorState, FrameBundle, PerceptionResult, Target
@@ -210,3 +211,47 @@ def test_control_worker_clicks_immediately_when_post_move_quick_check_is_on_targ
     assert [e[0] for e in mouse.events] == ["move", "click"]
     assert worker.stats.clicks == 1
     assert worker.stats.aborted == 0
+
+
+def test_control_worker_reports_target_time_budget() -> None:
+    events: list[BenchEvent] = []
+    mouse = FakeMouse()
+    pipeline = Pipeline(
+        mouse=mouse,  # type: ignore[arg-type]
+        perception_config={"max_corrections": 2, "frame_delay_s": 0.0, "stable_tol_px": 6.0},
+        robot_config={},
+        actuate=True,
+        event_callback=events.append,
+    )
+    worker = ControlWorker(pipeline)
+    frame = np.zeros((8, 8, 3), dtype=np.uint8)
+    target = Target(200.0, 100.0, radius_px=20.0)
+
+    def seen(cursor_x: float) -> PerceptionResult:
+        return PerceptionResult(targets=[target], cursor=CursorState(cursor_x, 100.0), selected=target)
+
+    snapshots = iter(
+        [
+            Snapshot(seq=1, captured_at=1.0, frame=frame, on_target=False, perception=seen(100.0)),
+            Snapshot(seq=2, captured_at=2.0, frame=frame, on_target=False, perception=seen(170.0)),
+            Snapshot(seq=3, captured_at=3.0, frame=frame, on_target=False, perception=seen(170.0)),
+            Snapshot(seq=4, captured_at=4.0, frame=frame, on_target=True, perception=None),
+        ]
+    )
+    worker._look = lambda *, allow_quick: next(snapshots, None)  # type: ignore[method-assign]
+
+    worker._step()
+    pipeline.logger.flush(timeout=2.0)
+
+    assert [e.kind for e in events] == ["move", "move", "target"]
+    assert [e.fields["kind"] for e in events[:2]] == ["first", "correction"]
+    done = events[-1].fields
+    assert done["outcome"] == "hit"
+    assert done["corrections"] == 1
+    assert done["first_move_px"] == pytest.approx(100.0)
+    assert done["first_residual_px"] == pytest.approx(30.0)
+    phases = sum(
+        float(done[k])
+        for k in ("wait_ms", "plan_ms", "motion_ms", "settle_ms", "click_ms", "other_ms")
+    )
+    assert phases == pytest.approx(float(done["cycle_ms"]), abs=1e-6)
