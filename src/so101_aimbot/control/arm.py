@@ -32,11 +32,23 @@ class ArmController:
     simulated in software so planning/control can be exercised without hardware.
     """
 
-    def __init__(self, config: Mapping[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        config: Mapping[str, Any] | None = None,
+        *,
+        robot: Any | None = None,
+    ) -> None:
+        """``robot`` replaces the LeRobot SO101Follower, for example with the
+        simulator's ``SimRobot``; it needs ``connect``, ``disconnect``,
+        ``get_observation`` and ``send_action``.
+        """
         self._cfg = dict(config) if config is not None else load_config("robot")
         self._connected = False
         self._robot: Any | None = None
-        self._dry_run = bool(self._cfg.get("dry_run", True)) or not self._cfg.get("port")
+        self._injected_robot = robot
+        self._dry_run = robot is None and (
+            bool(self._cfg.get("dry_run", True)) or not self._cfg.get("port")
+        )
         home = self._cfg.get("home_arm_deg")
         if home is None:
             raise ValueError("robot config is missing home_arm_deg")
@@ -91,6 +103,15 @@ class ArmController:
             return
         if self._dry_run:
             self._connected = True
+            return
+
+        if self._injected_robot is not None:
+            self._robot = self._injected_robot
+            self._robot.connect(calibrate=calibrate)
+            self._connected = True
+            self._reset_pid()
+            self._arm_deg = self.read_arm()
+            self._gripper_position = self.read_gripper()
             return
 
         from lerobot.robots.so_follower import SO101Follower, SO101FollowerConfig

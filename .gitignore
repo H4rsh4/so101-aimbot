@@ -23,3 +23,6 @@ clips/
 # pixi environments
 .pixi/*
 !.pixi/config.toml
+
+# Simulator runs (regenerate with pixi run sim)
+outputs/sim/
