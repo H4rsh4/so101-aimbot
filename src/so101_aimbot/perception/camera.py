@@ -26,7 +26,13 @@ class Camera:
         source: str | None = None,
         clip_path: str | Path | None = None,
         config: dict[str, Any] | None = None,
+        region: dict[str, int] | None = None,
     ) -> None:
+        """``region`` (display only) grabs just that rectangle of the desktop, in
+        physical pixels: ``left``, ``top``, ``width``, ``height``. It is faster
+        than the whole monitor, and when it is the game canvas the crosshair is
+        the frame centre.
+        """
         cfg = config if config is not None else load_config("camera")
 
         source = source if source is not None else str(cfg.get("source", "webcam"))
@@ -60,6 +66,8 @@ class Camera:
                     f"Monitor index {index} is out of range ({len(physical)} monitor(s) found)"
                 )
             self._monitor = physical[index]
+            if region is not None:
+                self._monitor = {k: int(region[k]) for k in ("left", "top", "width", "height")}
             self._label = f"display:{index}"
             width = int(self._monitor["width"])
             height = int(self._monitor["height"])

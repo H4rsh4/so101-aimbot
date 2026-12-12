@@ -289,6 +289,17 @@ def format_fit(fit: GainFit) -> str:
     return "\n".join(lines)
 
 
+def run_calibration(run_dir: Path) -> MouseCursorCalibration:
+    """The calibration a run planned with: from its meta.json if recorded there
+    (runs whose scales were computed from the game settings), else mouse.yaml."""
+    meta_path = run_dir / "meta.json"
+    if meta_path.is_file():
+        recorded = json.loads(meta_path.read_text(encoding="utf-8")).get("calibration")
+        if recorded:
+            return MouseCursorCalibration(**recorded)
+    return load_mouse_calibration()
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Fit the mouse gain from signed bench runs.")
     parser.add_argument("run_dirs", nargs="+", type=Path, help="Run folders under outputs/bench.")
@@ -309,7 +320,8 @@ def main() -> None:
             "No signed moves found. Runs logged before 2026-12-12 lack px_dx/cmd_dx_mm; "
             "record new runs."
         )
-    fit = fit_gain(samples, load_mouse_calibration(), click_radius_ratio=args.click_radius_ratio)
+    calibration = run_calibration(args.run_dirs[0])
+    fit = fit_gain(samples, calibration, click_radius_ratio=args.click_radius_ratio)
     print()
     print(format_fit(fit))
     if args.json is not None:

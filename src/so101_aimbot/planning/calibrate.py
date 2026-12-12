@@ -164,13 +164,30 @@ def load_calibration() -> MouseCursorCalibration:
     return load_mouse_calibration()
 
 
+_override: MouseCursorCalibration | None = None
+
+
+def set_calibration_override(calibration: MouseCursorCalibration | None) -> None:
+    """Plan with this calibration instead of configs/mouse.yaml; None goes back.
+
+    Used when the scales are computed from the game's settings for one run.
+    """
+    global _override
+    _override = calibration
+
+
+def current_calibration() -> MouseCursorCalibration:
+    """The calibration the planner uses now: the override, else the config."""
+    return _override if _override is not None else load_calibration()
+
+
 def pixel_delta_to_mouse_mm(
     dx_px: float,
     dy_px: float,
     calibration: MouseCursorCalibration | None = None,
 ) -> tuple[float, float]:
     """Convert a desired cursor pixel delta into mouse pad millimetres."""
-    cal = calibration or load_calibration()
+    cal = calibration or current_calibration()
     if cal.focal_px is not None:
         dx_px, dy_px = center_equivalent_px(dx_px, dy_px, cal.focal_px)
     return dx_px / cal.px_per_mm_x, dy_px / cal.px_per_mm_y
