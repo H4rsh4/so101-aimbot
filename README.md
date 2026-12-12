@@ -103,6 +103,42 @@ average frame age, trajectory and settle time per move.
 Results measured before the switch to the centre crosshair are kept in
 [docs/benchmarks/baseline-0414167/](docs/benchmarks/baseline-0414167/README.md).
 
+## Simulator (no arm needed)
+
+`pixi run sim` plays a timed Gridshot game with the real pipeline, planner,
+`MouseController` and `ArmController`. Only the servos, the mouse sensor, the
+game and the screen are simulated (see `src/so101_aimbot/sim/world.py`). It
+writes the same run folder as `gridshot-bench`, under `outputs/sim/`, plus
+`game.json` with the game's own count of hits and misses.
+
+```bash
+pixi run sim --duration 30
+pixi run sim --gain-scale-x 1.2 --note "x gain 20% high"       # inject a calibration error
+pixi run sim --robot motion.synchronization=time               # override configs/robot.yaml
+pixi run sim --perception respawn_wait_s=0                     # override configs/perception.yaml
+pixi run sim --help                                            # every simulator setting
+```
+
+Use it to compare strategies and to catch bugs before arm time, not to predict
+the arm's score. Capture time, target size, move lengths, click time and the
+wait after a click are set from the team's logged runs; servo behaviour,
+display latency and mouse lift-off distance are assumptions.
+
+## Fitting the mouse gain
+
+Each move logged by `gridshot-bench` (and `sim`) records the signed offset it
+was asked to remove and the command it sent; the next offset seen for the
+same target is what it left over. `fit-calibration` fits the gain from that:
+
+```bash
+pixi run fit-calibration outputs/bench/<run> [more runs...]
+```
+
+It prints the fitted `cursor_px_per_inch_x/y` next to the configured values,
+how much each direction over- or undershoots, whether the gain changes with
+move size, and the first-move hit rate the fitted gains should give. Runs
+logged before these fields existed (2026-12-12) give no samples.
+
 Tests:
 
 ```bash
