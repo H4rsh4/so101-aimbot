@@ -206,8 +206,18 @@ class SimWorld:
 
     HISTORY_S = 1.0
 
-    def __init__(self, cfg: SimConfig, robot_config: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        cfg: SimConfig,
+        robot_config: dict[str, Any],
+        *,
+        mouse: Any | None = None,
+    ) -> None:
+        """With ``mouse`` (a ``VirtualMouse``) the simulated mouse's motion and
+        button go to the real game as OS input instead of the built-in game.
+        """
         self.cfg = cfg
+        self.mouse = mouse
         self.lock = threading.RLock()
         self.rng = np.random.default_rng(cfg.seed)
         home = [float(v) for v in robot_config["home_arm_deg"]]
@@ -224,6 +234,7 @@ class SimWorld:
         self.contact_z_mm = float(self.kin.home_pose.position_mm[2])
         self._tcp = self.kin.forward(self.pos[:4]).position_mm
         self.button_down = False
+        self.presses: list[float] = []
         self.lifted_steps = 0
         self.tracked_mm = 0.0
         # Recent gripper-point positions for the viewer: (t, x, y, z, lifted).
@@ -291,16 +302,26 @@ class SimWorld:
                 self.tracked_mm += math.hypot(forward, left)
                 # Mouse right (left < 0) turns the view right; pulling the
                 # mouse back (forward < 0) pitches the view down.
-                f = self.game.focal_px
-                self.game.turn(-left * self.px_per_mm[0] / f, -forward * self.px_per_mm[1] / f)
+                if self.mouse is not None:
+                    self.mouse.travel(-left * cfg.gain_scale_x, -forward * cfg.gain_scale_y)
+                else:
+                    f = self.game.focal_px
+                    self.game.turn(-left * self.px_per_mm[0] / f, -forward * self.px_per_mm[1] / f)
 
         if step[5]:
             grip = self.pos[5]
             if not self.button_down and grip < cfg.button_press_below:
                 self.button_down = True
-                self.game.click(self.t)
+                self.presses.append(self.t)
+                del self.presses[:-10]
+                if self.mouse is not None:
+                    self.mouse.button(True)
+                else:
+                    self.game.click(self.t)
             elif self.button_down and grip > cfg.button_release_above:
                 self.button_down = False
+                if self.mouse is not None:
+                    self.mouse.button(False)
         self._record()
 
     def _record(self) -> None:
@@ -334,6 +355,7 @@ class SimWorld:
                 "misses": self.game.stats.misses,
                 "clicks": list(self.game.stats.clicks[-5:]),
                 "button_down": self.button_down,
+                "presses": list(self.presses),
             }
 
     def joints(self) -> dict[str, float]:

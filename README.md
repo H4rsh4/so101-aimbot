@@ -127,7 +127,31 @@ where it lifted off), and the arm from the side with a zoomed mouse-height
 gauge. Drawing slows the run by about 3%, so leave it off when comparing times.
 
 Use it to compare strategies and to catch bugs before arm time, not to predict
-the arm's score. Capture time, target size, move lengths, click time and the
+the arm's score.
+
+### The simulated arm on the real game
+
+```bash
+pixi run sim --game aimcrane            # one 30 s round of the real AimCrane Gridshot
+pixi run sim --game aimcrane --video    # and record the viewer (no live window: it would take focus)
+```
+
+This opens https://aimcrane.com/aim-trainer in your installed Chrome, picks the
+settings in `configs/aimcrane.yaml` (Gridshot, 30 s, Medium, Call of Duty at
+sens 5: 0.033 deg per count, 80 deg FOV), finds the canvas on screen, and works
+out the planner's scales from those settings, the canvas size and the
+simulated mouse's resolution (`--mouse-cpi`, default 800), so nothing is
+calibrated by hand and `configs/mouse.yaml` is left alone. It then takes
+pointer lock with a real click and plays one round: the game, its hit judging,
+the display and the screen capture are real; only the arm, servos and mouse
+sensor are simulated, and the mouse's counts and clicks are sent as Windows
+input. The official result is read off the page into `game.json`, with a
+screenshot in `aimcrane_result.png`.
+
+A run takes over your mouse and screen for about 45 s: keep your hands off,
+and press Escape to end early. The virtual mouse only sends input while the
+game holds pointer lock (the cursor is hidden) and switches itself off for good
+the first time the cursor shows. Windows only. Capture time, target size, move lengths, click time and the
 wait after a click are set from the team's logged runs; servo behaviour,
 display latency and mouse lift-off distance are assumptions.
 

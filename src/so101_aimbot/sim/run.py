@@ -8,6 +8,7 @@ bench cannot see.
     pixi run sim --duration 30
     pixi run sim --show                      # live window (q stops early)
     pixi run sim --video                     # also save sim.mp4 in the run folder
+    pixi run sim --game aimcrane --video     # the real AimCrane page, one round
     pixi run sim --gain-scale-x 1.2 --note "x gain 20% high"
     pixi run sim --robot motion.synchronization=time --perception respawn_wait_s=0.0
 """
@@ -18,8 +19,9 @@ import argparse
 import copy
 import json
 import os
+import threading
 import time
-from dataclasses import fields
+from dataclasses import asdict, fields
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -33,8 +35,19 @@ from so101_aimbot.control import ArmController, MouseController
 from so101_aimbot.eval.recorder import BenchRecorder
 from so101_aimbot.eval.report import build_report, format_console
 from so101_aimbot.eval.run_gridshot_bench import TRACKED_PERCEPTION_KEYS, TRACKED_ROBOT_KEYS
+from so101_aimbot.game.aimcrane import (
+    TITLE,
+    AimCraneSession,
+    GameSettings,
+    calibration_for,
+    perception_overrides,
+)
+from so101_aimbot.perception import Camera
 from so101_aimbot.pipeline import Pipeline
+from so101_aimbot.planning.calibrate import set_calibration_override
+from so101_aimbot.sim import virtual_mouse as vm
 from so101_aimbot.sim.robot import SimDisplay, SimRobot
+from so101_aimbot.sim.virtual_mouse import VirtualMouse
 from so101_aimbot.sim.viewer import SimViewer
 from so101_aimbot.sim.world import SimConfig, SimWorld
 
@@ -70,6 +83,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Open a live window of the game, pad and arm (q stops early).")
     parser.add_argument("--video", action="store_true", help="Save sim.mp4 in the run folder.")
     parser.add_argument("--view-fps", type=float, default=30.0, help="Viewer frame rate (default 30).")
+    parser.add_argument("--game", choices=["builtin", "aimcrane"], default="builtin",
+                        help="builtin: the simulator's Gridshot. aimcrane: open the real page "
+                             "(configs/aimcrane.yaml) and play one round with OS mouse input.")
+    parser.add_argument("--mouse-cpi", type=float, default=800.0,
+                        help="Counts per inch of the simulated mouse in --game aimcrane (default 800).")
     sim = parser.add_argument_group("simulator (see so101_aimbot/sim/world.py)")
     for f in fields(SimConfig):
         flag = "--" + f.name.replace("_", "-")
@@ -87,6 +105,20 @@ def sim_config_from_args(args: argparse.Namespace) -> SimConfig:
     return cfg
 
 
+class _Ticker(threading.Thread):
+    """Advances the world every few ms so mouse output flows between serial calls."""
+
+    def __init__(self, world: SimWorld, period_s: float = 0.002) -> None:
+        super().__init__(name="sim-ticker", daemon=True)
+        self.world = world
+        self.period_s = period_s
+        self.stop_event = threading.Event()
+
+    def run(self) -> None:
+        while not self.stop_event.wait(self.period_s):
+            self.world.advance()
+
+
 def run(
     *,
     duration_s: float,
@@ -99,71 +131,151 @@ def run(
     show: bool = False,
     video: bool = False,
     view_fps: float = 30.0,
+    game: str = "builtin",
+    game_settings: GameSettings | None = None,
+    mouse_cpi: float = 800.0,
 ) -> dict[str, Any]:
-    """Play for ``duration_s`` and return the game result (and write the run)."""
-    world = SimWorld(sim_config, robot_config)
+    """Play and return the game result (and write the run folder).
+
+    ``game="builtin"`` plays the simulator's own Gridshot for ``duration_s``.
+    ``game="aimcrane"`` opens the real page, sets it up from
+    ``configs/aimcrane.yaml``, computes the planner's scales, and plays one
+    round with the simulated arm's mouse sent as OS input; ``duration_s`` is
+    then only a safety limit and the official score is read from the page.
+    """
+    if game not in ("builtin", "aimcrane"):
+        raise ValueError(f"unknown game {game!r}")
+    web = game == "aimcrane"
+    if web and show:
+        raise ValueError("--show would take focus from the game; use --video with --game aimcrane")
+
+    session: AimCraneSession | None = None
+    virtual: VirtualMouse | None = None
+    calibration = None
+    camera_factory: Any
+    if web:
+        settings = game_settings or GameSettings.from_config()
+        session = AimCraneSession(settings)
+        canvas = session.open()
+        calibration = calibration_for(settings, canvas.width, mouse_cpi)
+        set_calibration_override(calibration)
+        perception_config = {**perception_config, **perception_overrides()}
+        virtual = VirtualMouse(mouse_cpi)
+        region = canvas.region()
+        camera_factory = lambda: Camera(source="display", config={"index": 0}, region=region)  # noqa: E731
+
+    world = SimWorld(sim_config, robot_config, mouse=virtual)
     arm = ArmController(robot_config, robot=SimRobot(world))
     mouse = MouseController(arm, config=robot_config)
-    mouse.connect()
-    arm.home()
-    world.game.stats.hits = world.game.stats.misses = 0
-    world.game.stats.clicks.clear()
-
+    ticker = _Ticker(world) if web else None
     recorder = BenchRecorder()
-    pipeline = Pipeline(
-        mouse=mouse,
-        perception_config=perception_config,
-        robot_config=robot_config,
-        actuate=True,
-        event_callback=recorder.callback,
-    )
+    pipeline: Pipeline | None = None
     viewer: SimViewer | None = None
-    if show or video:
-        if video and run_dir is not None:
-            run_dir.mkdir(parents=True, exist_ok=True)
-        viewer = SimViewer(
-            world,
-            pipeline,
-            robot_config,
-            show=show,
-            video_path=run_dir / "sim.mp4" if video and run_dir is not None else None,
-            fps=view_fps,
-        )
+    page_result: dict[str, Any] = {}
     started = datetime.now()
-    recorder.started_at = time.perf_counter()
-    pipeline.start(camera_factory=lambda: SimDisplay(world))
-    deadline = recorder.started_at + duration_s
     try:
+        mouse.connect()
+        arm.home()
+        world.game.stats.hits = world.game.stats.misses = 0
+        world.game.stats.clicks.clear()
+        if not web:
+            camera_factory = lambda: SimDisplay(world)  # noqa: E731
+        pipeline = Pipeline(
+            mouse=mouse,
+            perception_config=perception_config,
+            robot_config=robot_config,
+            actuate=True,
+            event_callback=recorder.callback,
+        )
+        if show or video:
+            if video and run_dir is not None:
+                run_dir.mkdir(parents=True, exist_ok=True)
+            viewer = SimViewer(
+                world,
+                pipeline,
+                robot_config,
+                show=show,
+                video_path=run_dir / "sim.mp4" if video and run_dir is not None else None,
+                fps=view_fps,
+            )
+        if session is not None:
+            session.arm()
+        if ticker is not None:
+            ticker.start()
+        recorder.started_at = time.perf_counter()
+        pipeline.start(camera_factory=camera_factory)
+        deadline = recorder.started_at + duration_s
+        next_page_check = 0.0
         while pipeline.running and time.perf_counter() < deadline:
-            if viewer is None:
-                time.sleep(0.02)
-                continue
-            viewer.tick()
-            if viewer.quit_requested:
-                duration_s = time.perf_counter() - recorder.started_at
-                break
-            time.sleep(0.003)
+            if viewer is not None:
+                viewer.tick()
+                if viewer.quit_requested:
+                    break
+            if session is not None and time.perf_counter() >= next_page_check:
+                next_page_check = time.perf_counter() + 0.1
+                if virtual is not None and not virtual.enabled:
+                    break  # the cursor showed: the round ended or focus moved
+                if session.finished():
+                    break
+            time.sleep(0.003 if viewer is not None else 0.01)
+        duration_s = time.perf_counter() - recorder.started_at if web else min(
+            duration_s, time.perf_counter() - recorder.started_at
+        )
         pipeline.raise_if_failed()
     finally:
-        pipeline.stop()
-        pipeline.join(timeout=15.0)
+        if virtual is not None:
+            virtual.disable()
+        if pipeline is not None:
+            pipeline.stop()
+            pipeline.join(timeout=15.0)
+        if ticker is not None:
+            ticker.stop_event.set()
         arm.disconnect()
         if viewer is not None:
             viewer.close()
+        if session is not None:
+            try:
+                shot = None
+                if run_dir is not None:
+                    run_dir.mkdir(parents=True, exist_ok=True)
+                    shot = str(run_dir / "aimcrane_result.png")
+                page_result = session.results(screenshot=shot)
+                if session.locked():
+                    vm.bring_window_to_front(TITLE)
+                    vm.press_escape()
+            finally:
+                session.close()
+                set_calibration_override(None)
 
-    stats = world.game.stats
-    in_window = [hit for t, hit in stats.clicks if t - recorder.started_at <= duration_s]
-    game = {
-        "duration_s": duration_s,
-        "hits": sum(in_window),
-        "misses": len(in_window) - sum(in_window),
-        "accuracy": (sum(in_window) / len(in_window)) if in_window else 0.0,
-        "hits_per_min": 60.0 * sum(in_window) / duration_s,
-        "lifted_ms": world.lifted_steps * sim_config.step_s * 1e3,
-        "viewer": "window" if show else ("video" if video else "off"),
-    }
+    if web:
+        raw_text = page_result.pop("raw_text", "")
+        game_result: dict[str, Any] = {
+            "source": "aimcrane page",
+            "duration_s": duration_s,
+            **page_result,
+            "clicks_sent": virtual.clicks if virtual else 0,
+            "hits_per_min": 60.0 * page_result.get("hits", 0.0) / max(duration_s, 1e-9),
+            "lifted_ms": world.lifted_steps * sim_config.step_s * 1e3,
+            "viewer": "video" if video else "off",
+            "results_text": raw_text,
+        }
+        if "accuracy_pct" in page_result:
+            game_result["accuracy"] = page_result["accuracy_pct"] / 100.0
+    else:
+        stats = world.game.stats
+        in_window = [hit for t, hit in stats.clicks if t - recorder.started_at <= duration_s]
+        game_result = {
+            "source": "simulator",
+            "duration_s": duration_s,
+            "hits": sum(in_window),
+            "misses": len(in_window) - sum(in_window),
+            "accuracy": (sum(in_window) / len(in_window)) if in_window else 0.0,
+            "hits_per_min": 60.0 * sum(in_window) / duration_s,
+            "lifted_ms": world.lifted_steps * sim_config.step_s * 1e3,
+            "viewer": "window" if show else ("video" if video else "off"),
+        }
     if run_dir is None:
-        return game
+        return game_result
 
     recorder.write_csvs(run_dir, until_s=duration_s)
     meta = {
@@ -171,17 +283,22 @@ def run(
         "started": started.isoformat(timespec="seconds"),
         "duration_s": duration_s,
         "note": note,
-        "source": "sim",
+        "source": "sim" if not web else "sim+aimcrane",
+        "game": game,
         "sim_config": sim_config.as_dict(),
         "perception_config": {k: perception_config.get(k) for k in TRACKED_PERCEPTION_KEYS},
         "robot_config": {k: robot_config.get(k) for k in TRACKED_ROBOT_KEYS},
     }
+    if session is not None and calibration is not None:
+        meta["aimcrane"] = session.describe()
+        meta["mouse_cpi"] = mouse_cpi
+        meta["calibration"] = asdict(calibration)
     (run_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    (run_dir / "game.json").write_text(json.dumps(game, indent=2), encoding="utf-8")
+    (run_dir / "game.json").write_text(json.dumps(game_result, indent=2), encoding="utf-8")
     if report:
         summary, _ = build_report(run_dir)
         print(format_console(summary))
-    return game
+    return game_result
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -189,8 +306,9 @@ def main(argv: list[str] | None = None) -> None:
     robot_config = apply_overrides(dict(load_config("robot")), args.robot)
     perception_config = apply_overrides(dict(load_config("perception")), args.perception)
     run_dir = args.output_dir.resolve() / datetime.now().strftime("%Y%m%d_%H%M%S")
+    web = args.game == "aimcrane"
     game = run(
-        duration_s=args.duration,
+        duration_s=args.duration if not web else max(args.duration, 75.0),
         sim_config=sim_config_from_args(args),
         robot_config=robot_config,
         perception_config=perception_config,
@@ -200,12 +318,22 @@ def main(argv: list[str] | None = None) -> None:
         show=args.show,
         video=args.video,
         view_fps=args.view_fps,
+        game=args.game,
+        mouse_cpi=args.mouse_cpi,
     )
     print()
-    print(
-        f"Game (simulator's own count): {game['hits']} hits, {game['misses']} misses, "
-        f"{100 * game['accuracy']:.0f}% accuracy, {game['hits_per_min']:.0f} hits/min"
-    )
+    if web:
+        print(
+            f"AimCrane result: score {game.get('score', float('nan')):.0f}, "
+            f"{game.get('hits', 0):.0f} hits, {game.get('misses', 0):.0f} misses, "
+            f"accuracy {game.get('accuracy_pct', float('nan')):.0f}%, "
+            f"per hit {game.get('per_hit_ms', float('nan')):.0f} ms"
+        )
+    else:
+        print(
+            f"Game (simulator's own count): {game['hits']} hits, {game['misses']} misses, "
+            f"{100 * game['accuracy']:.0f}% accuracy, {game['hits_per_min']:.0f} hits/min"
+        )
     print(f"Wrote {run_dir}")
     if args.video:
         print(f"Video: {run_dir / 'sim.mp4'}")

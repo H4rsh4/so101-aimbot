@@ -11,6 +11,7 @@ dependencies = [
     "ruckig>=0.19.4",
     "numpy>=2.0,<2.3",
     "pynput>=1.7",
+    "playwright>=1.48",
 ]
 
 [build-system]

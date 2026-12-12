@@ -147,10 +147,12 @@ class SimViewer:
             _text(panel, "waiting for the first frame", (20, 40))
             return panel
         h, w = snap.frame.shape[:2]
-        s = GAME_W / w
-        panel = cv2.resize(snap.frame, (GAME_W, GAME_H), interpolation=cv2.INTER_AREA)
+        s = min(GAME_W / w, GAME_H / h)
+        panel = np.full((GAME_H, GAME_W, 3), BG, dtype=np.uint8)
+        scaled = cv2.resize(snap.frame, (int(w * s), int(h * s)), interpolation=cv2.INTER_AREA)
+        panel[: scaled.shape[0], : scaled.shape[1]] = scaled
         cfg = self.perception_config
-        cx, cy = GAME_W / 2.0, GAME_H / 2.0
+        cx, cy = w * s / 2.0, h * s / 2.0
         perception = snap.perception
         if perception is not None:
             for t in perception.targets:
@@ -166,23 +168,35 @@ class SimViewer:
         box_color = GREEN if snap.on_target else RED
         cv2.rectangle(panel, (int(cx - half), int(cy - half)), (int(cx + half), int(cy + half)), box_color, 1)
 
-        for t_click, hit in state["clicks"]:
+        real_game = self.world.mouse is not None
+        # The real game judges its own hits, so only the presses are known.
+        flashes = [(t, None) for t in state["presses"]] if real_game else state["clicks"]
+        for t_click, hit in flashes:
             age = state["t"] - t_click
             if 0.0 <= age < FLASH_S:
-                color = GREEN if hit else RED
+                color = TEXT if hit is None else (GREEN if hit else RED)
+                label = "CLICK" if hit is None else ("HIT" if hit else "MISS")
                 radius = int(14 + 60 * age / FLASH_S)
                 cv2.circle(panel, (int(cx), int(cy)), radius, color, 2, cv2.LINE_AA)
-                _text(panel, "HIT" if hit else "MISS", (int(cx) + 18, int(cy) - 18), color, 0.6, 2)
+                _text(panel, label, (int(cx) + 18, int(cy) - 18), color, 0.6, 2)
 
         elapsed = state["t"] - self.started_at
-        rate = 60.0 * state["hits"] / elapsed if elapsed > 1.0 else 0.0
-        _text(panel, "SIMULATED", (12, 24), ORANGE, 0.55, 2)
-        _text(panel, f"t {elapsed:5.1f} s   hits {state['hits']}   misses {state['misses']}   {rate:.0f} hits/min",
-              (120, 24))
+        if real_game:
+            _text(panel, "SIMULATED ARM", (12, 24), ORANGE, 0.55, 2)
+            _text(panel, f"t {elapsed:5.1f} s   clicks {self.world.mouse.clicks}   (real AimCrane; score on the page)",
+                  (170, 24))
+        else:
+            rate = 60.0 * state["hits"] / elapsed if elapsed > 1.0 else 0.0
+            _text(panel, "SIMULATED", (12, 24), ORANGE, 0.55, 2)
+            _text(panel, f"t {elapsed:5.1f} s   hits {state['hits']}   misses {state['misses']}   {rate:.0f} hits/min",
+                  (120, 24))
         status, color = self._status(state)
         _text(panel, status, (12, 50), color, 0.5)
-        _text(panel, f"robot's view (screen {1e3 * self.world.cfg.display_latency_s:.0f} ms behind)",
-              (12, GAME_H - 12), DIM, 0.45)
+        source = (
+            "robot's view: real AimCrane canvas capture" if real_game
+            else f"robot's view (screen {1e3 * self.world.cfg.display_latency_s:.0f} ms behind)"
+        )
+        _text(panel, source, (12, GAME_H - 12), DIM, 0.45)
         return panel
 
     def _status(self, state: dict[str, Any]) -> tuple[str, tuple[int, int, int]]:

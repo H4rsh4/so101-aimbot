@@ -1,0 +1,13 @@
+# AimCrane Gridshot settings used when the code opens the game itself
+# (pixi run play, pixi run sim --game aimcrane). The planner's scales are computed from these
+# and the canvas size, so they must match what the page is set to.
+url: https://aimcrane.com/aim-trainer
+browser: chrome            # Playwright channel: chrome or msedge (installed browser)
+mode: Gridshot
+length_s: 30               # 30 or 60
+target_size: Medium        # Small, Medium or Large
+# "Match my game sens" profile, as named on the page, and its sensitivity.
+# Call of Duty at 5 is 0.033 deg per count with an 80 deg FOV, as in the team's
+# runs. Set match_game to null for the page defaults (CS2 at 1.5, 106 deg).
+match_game: Call of Duty (MW / Warzone)
+sensitivity: 5
