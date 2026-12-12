@@ -55,6 +55,7 @@ class MouseController:
         motion = dict(self.config.get("motion", {}))
         self.dt_s = float(motion.get("dt_s", 0.01))
         self.limits = JointLimits.from_config(motion)
+        self.synchronization = str(motion.get("synchronization", "phase"))
         # Seconds spent streaming trajectories and waiting to settle during
         # the most recent move_polar / move_xy_mm call.
         self.last_traj_s = 0.0
@@ -62,6 +63,10 @@ class MouseController:
         self.last_ik_s = 0.0
         # True when the most recent move_mouse_mm re-homed before sliding.
         self.last_rehomed = False
+        # Pad-plane xy (base frame, mm) of where the arm settled minus where
+        # it was sent, for the most recent move: how far the servos stopped
+        # short. None until the first move (or in dry run before connecting).
+        self.last_settle_error_mm: tuple[float, float] | None = None
         self.virtual_click = bool(self.config.get("virtual_click", False))
         self._virtual_mouse: Any | None = None
         if self.virtual_click:
@@ -255,11 +260,19 @@ class MouseController:
             limits=self.limits,
             on_sample=command,
             realtime=not self.arm.dry_run,
+            synchronization=self.synchronization,
         )
         streamed = time.perf_counter()
         self.arm.wait_until_settled()
         self.last_traj_s += streamed - started
         self.last_settle_s += time.perf_counter() - streamed
+        measured = getattr(self.arm, "last_settled_arm", None)
+        if measured is not None:
+            error = (
+                self.kinematics.forward(measured[:4]).position_mm
+                - self.kinematics.forward(self.arm.commanded_arm[:4]).position_mm
+            )
+            self.last_settle_error_mm = (float(error[0]), float(error[1]))
 
 
 def execute_mouse_command(arm: ArmController, command: MouseCommand) -> None:

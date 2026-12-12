@@ -69,6 +69,8 @@ class ArmController:
         )
         self._gripper_pid_tolerance = float(grip_pid.get("tolerance", 2.0))
         self._last_arm_cmd_time: float | None = None
+        # Arm angles read when wait_until_settled last returned.
+        self.last_settled_arm: list[float] | None = None
 
     @property
     def dry_run(self) -> bool:
@@ -186,6 +188,7 @@ class ArmController:
         """
         self._require_connected()
         if self._dry_run or self._robot is None:
+            self.last_settled_arm = list(self._arm_deg)
             return
 
         vel_tol = self._settle_vel_tol_deg if vel_tol_deg is None else float(vel_tol_deg)
@@ -205,6 +208,7 @@ class ArmController:
             if delta <= vel_tol:
                 stable += 1
                 if stable >= need_stable:
+                    self.last_settled_arm = cur
                     return
             else:
                 stable = 0

@@ -22,6 +22,9 @@ settle_stable_reads: 2
 settle_vel_tol_deg: 0.15
 motion:
   dt_s: 0.01
+  # "phase" keeps the joints in step so the mouse stays on the pad plane
+  # mid-move; "time" was the old behaviour (same move time).
+  synchronization: phase
   max_velocity_deg_s:
   - 250.0
   - 250.0

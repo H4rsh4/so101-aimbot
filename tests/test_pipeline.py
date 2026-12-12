@@ -282,3 +282,87 @@ def test_run_once_reports_stage_timings(monkeypatch: pytest.MonkeyPatch) -> None
 
     assert list(step.timings_ms) == ["perceive", "plan", "move", "click"]
     assert all(ms >= 0.0 for ms in step.timings_ms.values())
+
+
+def test_control_worker_logs_signed_offsets_and_final_residual() -> None:
+    events: list[BenchEvent] = []
+    mouse = FakeMouse()
+    mouse.last_settle_error_mm = (0.25, -0.5)  # type: ignore[attr-defined]
+    pipeline = Pipeline(
+        mouse=mouse,  # type: ignore[arg-type]
+        perception_config={"max_corrections": 2, "frame_delay_s": 0.0, "stable_tol_px": 6.0},
+        robot_config={},
+        actuate=True,
+        event_callback=events.append,
+    )
+    worker = ControlWorker(pipeline)
+    frame = np.zeros((8, 8, 3), dtype=np.uint8)
+    target = Target(200.0, 100.0, radius_px=20.0)
+
+    def seen(cursor_x: float, cursor_y: float = 100.0) -> PerceptionResult:
+        return PerceptionResult(
+            targets=[target], cursor=CursorState(cursor_x, cursor_y), selected=target
+        )
+
+    snapshots = iter(
+        [
+            Snapshot(seq=1, captured_at=1.0, frame=frame, on_target=False, perception=seen(100.0, 130.0)),
+            # The quick check fires before full detection of frame 2 finishes.
+            Snapshot(seq=2, captured_at=2.0, frame=frame, on_target=True, perception=None),
+        ]
+    )
+    worker._look = lambda *, allow_quick: next(snapshots, None)  # type: ignore[method-assign]
+    # Detection of frame 2 lands while the click is under way.
+    pipeline.shared.publish(
+        Snapshot(seq=2, captured_at=2.0, frame=frame, on_target=True, perception=seen(196.0, 103.0))
+    )
+
+    worker._step()
+    pipeline.logger.flush(timeout=2.0)
+
+    move, done = (e.fields for e in events)
+    assert move["target_id"] == done["target_id"] == 0
+    assert move["move_index"] == 0
+    assert move["seq"] == 1
+    assert (move["px_dx"], move["px_dy"]) == pytest.approx((100.0, -30.0))
+    expected = pixel_delta_to_mouse_mm(100.0, -30.0)
+    assert (move["cmd_dx_mm"], move["cmd_dy_mm"]) == pytest.approx(expected)
+    assert (move["servo_err_x_mm"], move["servo_err_y_mm"]) == pytest.approx((0.25, -0.5))
+    assert done["final_seq"] == 2
+    assert (done["final_dx_px"], done["final_dy_px"]) == pytest.approx((4.0, -3.0))
+
+
+def test_final_residual_is_blank_when_detection_was_skipped() -> None:
+    events: list[BenchEvent] = []
+    pipeline = Pipeline(
+        mouse=FakeMouse(),  # type: ignore[arg-type]
+        perception_config={"frame_delay_s": 0.0},
+        robot_config={},
+        actuate=True,
+        event_callback=events.append,
+    )
+    worker = ControlWorker(pipeline)
+    frame = np.zeros((8, 8, 3), dtype=np.uint8)
+    snapshots = iter([Snapshot(seq=7, captured_at=1.0, frame=frame, on_target=True)])
+    worker._look = lambda *, allow_quick: next(snapshots, None)  # type: ignore[method-assign]
+
+    worker._step()
+    pipeline.logger.flush(timeout=2.0)
+
+    (done,) = (e.fields for e in events)
+    assert done["reason"] == "center on target"
+    assert "final_dx_px" not in done and "final_dy_px" not in done
+
+
+def test_shared_state_keeps_only_recent_detections() -> None:
+    from so101_aimbot.pipeline import SharedState
+
+    shared = SharedState()
+    frame = np.zeros((2, 2, 3), dtype=np.uint8)
+    empty = PerceptionResult(targets=[], cursor=None, selected=None)
+    for seq in range(1, SharedState.RECENT_DETECTIONS + 11):
+        shared.publish(Snapshot(seq=seq, captured_at=0.0, frame=frame, on_target=False))
+        shared.publish(Snapshot(seq=seq, captured_at=0.0, frame=frame, on_target=False, perception=empty))
+
+    assert shared.detection_for(1) is None
+    assert shared.detection_for(SharedState.RECENT_DETECTIONS + 10) is empty

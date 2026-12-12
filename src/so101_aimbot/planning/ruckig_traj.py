@@ -6,9 +6,20 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from ruckig import InputParameter, OutputParameter, Result, Ruckig
+from ruckig import InputParameter, OutputParameter, Result, Ruckig, Synchronization
 
 DOFS = 4
+
+# "phase" makes every joint follow the same profile shape, so the move is a
+# straight line in joint space. With "time" the joints only finish together;
+# in between they drift apart, and on the SO-101 that lifts and drops the
+# mouse by up to about 2.5 mm during a 24 mm forward move. Both take the same
+# time for moves that start and end at rest. Ruckig falls back to "time" when
+# phase synchronization is impossible.
+SYNCHRONIZATION = {
+    "phase": Synchronization.Phase,
+    "time": Synchronization.Time,
+}
 
 
 def _values(values: Sequence[float], label: str) -> list[float]:
@@ -41,10 +52,15 @@ def run_joint_trajectory(
     limits: JointLimits,
     on_sample: Callable[[list[float]], None],
     realtime: bool = True,
+    synchronization: str = "phase",
 ) -> None:
     """Stream a four-joint trajectory in degrees."""
     if dt_s <= 0.0:
         raise ValueError("dt_s must be positive")
+    if synchronization not in SYNCHRONIZATION:
+        raise ValueError(
+            f"synchronization must be one of {sorted(SYNCHRONIZATION)}, got {synchronization!r}"
+        )
     otg = Ruckig(DOFS, float(dt_s))
     inp = InputParameter(DOFS)
     out = OutputParameter(DOFS)
@@ -57,6 +73,7 @@ def run_joint_trajectory(
     inp.max_velocity = limits.velocity_deg_s
     inp.max_acceleration = limits.acceleration_deg_s2
     inp.max_jerk = limits.jerk_deg_s3
+    inp.synchronization = SYNCHRONIZATION[synchronization]
 
     res = Result.Working
     next_t = time.perf_counter()
