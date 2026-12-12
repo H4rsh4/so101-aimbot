@@ -30,6 +30,7 @@ import bisect
 import math
 import threading
 import time
+from collections import deque
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -225,6 +226,8 @@ class SimWorld:
         self.button_down = False
         self.lifted_steps = 0
         self.tracked_mm = 0.0
+        # Recent gripper-point positions for the viewer: (t, x, y, z, lifted).
+        self.trail: deque[tuple[float, float, float, float, bool]] = deque(maxlen=4000)
 
         mouse = load_mouse_calibration()
         px_mm_x = (
@@ -275,6 +278,7 @@ class SimWorld:
             moved = tcp[:2] - self._tcp[:2]
             self._tcp = tcp
             lifted = cfg.lift_off_mm is not None and tcp[2] - self.contact_z_mm > cfg.lift_off_mm
+            self.trail.append((self.t, float(tcp[0]), float(tcp[1]), float(tcp[2]), bool(lifted)))
             if lifted:
                 self.lifted_steps += 1
             else:
@@ -317,6 +321,20 @@ class SimWorld:
             index = bisect.bisect_right(self._history, (when, math.inf)) - 1
             _, yaw, pitch, active = self._history[max(index, 0)]
             return self.game.project(yaw, pitch, list(active))
+
+    def snapshot(self) -> dict[str, Any]:
+        """Copy of the state the viewer draws, taken under the lock."""
+        with self.lock:
+            return {
+                "t": self.t,
+                "pos": self.pos.copy(),
+                "goal": self.goal.copy(),
+                "trail": list(self.trail),
+                "hits": self.game.stats.hits,
+                "misses": self.game.stats.misses,
+                "clicks": list(self.game.stats.clicks[-5:]),
+                "button_down": self.button_down,
+            }
 
     def joints(self) -> dict[str, float]:
         with self.lock:

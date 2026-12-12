@@ -108,3 +108,32 @@ def test_short_simulated_game_hits_targets_and_logs_signed_moves(tmp_path: Path)
     assert moves and all(m["px_dx"] and m["cmd_dx_mm"] and m["target_id"] for m in moves)
     meta = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
     assert meta["source"] == "sim" and meta["sim_config"]["seed"] == 2
+
+
+def test_viewer_composes_before_the_first_frame() -> None:
+    from so101_aimbot.sim.viewer import CANVAS, SimViewer
+
+    world = SimWorld(SimConfig(), _robot_config())
+    pipeline = Pipeline(perception_config=dict(load_config("perception")), robot_config={})
+    image = SimViewer(world, pipeline, _robot_config()).compose()
+    assert image.shape == (*CANVAS, 3)
+
+
+def test_short_game_can_be_recorded_to_video(tmp_path: Path) -> None:
+    import cv2
+
+    run_dir = tmp_path / "run"
+    run(
+        duration_s=2.0,
+        sim_config=SimConfig(seed=4),
+        robot_config=_robot_config(),
+        perception_config=dict(load_config("perception")),
+        run_dir=run_dir,
+        report=False,
+        video=True,
+        view_fps=15.0,
+    )
+    capture = cv2.VideoCapture(str(run_dir / "sim.mp4"))
+    frames = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+    capture.release()
+    assert frames >= 20  # ~2 s at 15 fps

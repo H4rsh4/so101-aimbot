@@ -6,6 +6,8 @@ Writes the same run folder as ``run_gridshot_bench`` (CSVs, ``meta.json``,
 bench cannot see.
 
     pixi run sim --duration 30
+    pixi run sim --show                      # live window (q stops early)
+    pixi run sim --video                     # also save sim.mp4 in the run folder
     pixi run sim --gain-scale-x 1.2 --note "x gain 20% high"
     pixi run sim --robot motion.synchronization=time --perception respawn_wait_s=0.0
 """
@@ -33,6 +35,7 @@ from so101_aimbot.eval.report import build_report, format_console
 from so101_aimbot.eval.run_gridshot_bench import TRACKED_PERCEPTION_KEYS, TRACKED_ROBOT_KEYS
 from so101_aimbot.pipeline import Pipeline
 from so101_aimbot.sim.robot import SimDisplay, SimRobot
+from so101_aimbot.sim.viewer import SimViewer
 from so101_aimbot.sim.world import SimConfig, SimWorld
 
 DEFAULT_SIM_DIR = REPO_ROOT / "outputs" / "sim"
@@ -63,6 +66,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--perception", action="append", default=[], metavar="KEY=VALUE",
                         help="Override configs/perception.yaml, e.g. respawn_wait_s=0.")
     parser.add_argument("--no-report", action="store_true", help="Skip figures and report.md.")
+    parser.add_argument("--show", action="store_true",
+                        help="Open a live window of the game, pad and arm (q stops early).")
+    parser.add_argument("--video", action="store_true", help="Save sim.mp4 in the run folder.")
+    parser.add_argument("--view-fps", type=float, default=30.0, help="Viewer frame rate (default 30).")
     sim = parser.add_argument_group("simulator (see so101_aimbot/sim/world.py)")
     for f in fields(SimConfig):
         flag = "--" + f.name.replace("_", "-")
@@ -89,6 +96,9 @@ def run(
     run_dir: Path | None,
     note: str = "",
     report: bool = True,
+    show: bool = False,
+    video: bool = False,
+    view_fps: float = 30.0,
 ) -> dict[str, Any]:
     """Play for ``duration_s`` and return the game result (and write the run)."""
     world = SimWorld(sim_config, robot_config)
@@ -107,18 +117,39 @@ def run(
         actuate=True,
         event_callback=recorder.callback,
     )
+    viewer: SimViewer | None = None
+    if show or video:
+        if video and run_dir is not None:
+            run_dir.mkdir(parents=True, exist_ok=True)
+        viewer = SimViewer(
+            world,
+            pipeline,
+            robot_config,
+            show=show,
+            video_path=run_dir / "sim.mp4" if video and run_dir is not None else None,
+            fps=view_fps,
+        )
     started = datetime.now()
     recorder.started_at = time.perf_counter()
     pipeline.start(camera_factory=lambda: SimDisplay(world))
     deadline = recorder.started_at + duration_s
     try:
         while pipeline.running and time.perf_counter() < deadline:
-            time.sleep(0.02)
+            if viewer is None:
+                time.sleep(0.02)
+                continue
+            viewer.tick()
+            if viewer.quit_requested:
+                duration_s = time.perf_counter() - recorder.started_at
+                break
+            time.sleep(0.003)
         pipeline.raise_if_failed()
     finally:
         pipeline.stop()
         pipeline.join(timeout=15.0)
         arm.disconnect()
+        if viewer is not None:
+            viewer.close()
 
     stats = world.game.stats
     in_window = [hit for t, hit in stats.clicks if t - recorder.started_at <= duration_s]
@@ -129,6 +160,7 @@ def run(
         "accuracy": (sum(in_window) / len(in_window)) if in_window else 0.0,
         "hits_per_min": 60.0 * sum(in_window) / duration_s,
         "lifted_ms": world.lifted_steps * sim_config.step_s * 1e3,
+        "viewer": "window" if show else ("video" if video else "off"),
     }
     if run_dir is None:
         return game
@@ -165,6 +197,9 @@ def main(argv: list[str] | None = None) -> None:
         run_dir=run_dir,
         note=args.note,
         report=not args.no_report,
+        show=args.show,
+        video=args.video,
+        view_fps=args.view_fps,
     )
     print()
     print(
@@ -172,6 +207,8 @@ def main(argv: list[str] | None = None) -> None:
         f"{100 * game['accuracy']:.0f}% accuracy, {game['hits_per_min']:.0f} hits/min"
     )
     print(f"Wrote {run_dir}")
+    if args.video:
+        print(f"Video: {run_dir / 'sim.mp4'}")
 
 
 if __name__ == "__main__":

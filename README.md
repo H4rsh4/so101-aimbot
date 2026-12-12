@@ -113,11 +113,18 @@ writes the same run folder as `gridshot-bench`, under `outputs/sim/`, plus
 
 ```bash
 pixi run sim --duration 30
+pixi run sim --show                                            # live window; q stops early
+pixi run sim --video                                           # save sim.mp4 in the run folder
 pixi run sim --gain-scale-x 1.2 --note "x gain 20% high"       # inject a calibration error
 pixi run sim --robot motion.synchronization=time               # override configs/robot.yaml
 pixi run sim --perception respawn_wait_s=0                     # override configs/perception.yaml
 pixi run sim --help                                            # every simulator setting
 ```
+
+The viewer shows the robot's view (detections, chosen target, centre check,
+hit and miss flashes), the mouse pad from above with the mouse's path (orange
+where it lifted off), and the arm from the side with a zoomed mouse-height
+gauge. Drawing slows the run by about 3%, so leave it off when comparing times.
 
 Use it to compare strategies and to catch bugs before arm time, not to predict
 the arm's score. Capture time, target size, move lengths, click time and the
