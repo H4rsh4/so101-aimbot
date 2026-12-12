@@ -1,0 +1,49 @@
+# Tuned on a camera recording of a monitor running Gridshot (see clips/).
+# Target sizes and the crosshair kernel are in pixel units at reference_height.
+# Set perspective_warp to false to detect on the original frame (for example a
+# display capture) instead of the flattened game region. Cursor pixels from
+# either frame convert to mouse millimetres with configs/mouse.yaml; warp size
+# is only the flattened image size.
+perspective_warp: false
+
+warp_width: 1920
+warp_height: 1080
+reference_height: 1080
+
+# Monitor is the large dark region against a brighter desk. Raise this if the
+# screen is clipped; lower it if the bezel or wall gets pulled in.
+screen_max_value: 130
+screen_min_area_ratio: 0.25
+
+# Optional manual corners in raw camera pixels, ordered TL, TR, BR, BL.
+# game_corners:
+#   - [146, 51]
+#   - [1825, 61]
+#   - [1879, 988]
+#   - [132, 1049]
+
+target_hsv_lower: [128, 40, 70]
+target_hsv_upper: [172, 255, 255]
+blur_ksize: 5
+morph_ksize: 5
+close_ksize: 11
+# Warped frames brighter than this (median V) are menus, not the grid.
+max_scene_value: 165
+min_target_radius_px: 7.0
+max_target_radius_px: 100.0
+# Inscribed core radius is smaller than the rendered sphere. 1.6 reaches the rim.
+target_radius_scale: 1.6
+min_peak_separation_px: 18.0
+border_margin_px: 8
+max_targets: 6
+
+# Crosshair: a compact white plus. Scores are on a whiteness image so purple
+# sphere highlights (high saturation) do not win.
+cursor_sat_max: 50
+cursor_whiteness_min: 140
+cursor_shape_min: 60
+cursor_compact_min: 80
+cursor_score_min: 11000
+cursor_top_ignore_px: 40
+
+click_threshold_px: 12.0

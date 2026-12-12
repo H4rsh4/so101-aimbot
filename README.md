@@ -66,3 +66,48 @@ Arm test:
 ```bash
 pixi run python scripts/run_arm_smoke.py
 ```
+
+Set `port` and `dry_run: false` in `configs/robot.yaml` to talk to a real SO-101.
+
+## Benchmarks (no arm needed)
+
+Measure where the time per target goes. Results print to the terminal and are
+saved under `outputs/bench/`.
+
+```bash
+pixi run bench-perception            # perception stages on synthetic Gridshot frames
+pixi run bench-motion                # predicted arm move times from a dry-run sweep
+pixi run bench-budget                # combine both into time per target and a projected score
+```
+
+`bench-perception` times capture, detection, selection and planning, and on
+synthetic frames scores detection against the known answer. For real numbers,
+open Gridshot on the captured monitor and start a round during the countdown:
+
+```bash
+pixi run bench-perception --source display --scales 1 0.5 --save-frames 20
+pixi run bench-perception --source frames --frames-dir outputs/bench/frames_<stamp>
+```
+
+`bench-motion` runs the real `MouseController` against a dry-run arm. The
+streamed time (samples x `dt_s`) is a lower bound for the same move on the arm.
+It also reports how far the mouse leaves the pad plane mid-slide and which pad
+directions IK cannot reach. `--limits-scale 1 2 4` shows what raising the
+limits in `configs/robot.yaml` would buy.
+
+`bench-budget` tags each line as measured, config or assumed. Settle time and
+gripper travel are assumptions (`--settle-s`, `--gripper-s`) until measured on
+the arm. On the arm, `pixi run main` prints a `[stats]` line on exit with
+average frame age, trajectory and settle time per move.
+
+Results measured before the switch to the centre crosshair are kept in
+[docs/benchmarks/baseline-0414167/](docs/benchmarks/baseline-0414167/README.md).
+
+Tests:
+
+```bash
+pixi run test
+pixi run -e dev pytest tests/perception
+pixi run -e dev pytest tests/planning
+pixi run -e dev pytest tests/control
+```

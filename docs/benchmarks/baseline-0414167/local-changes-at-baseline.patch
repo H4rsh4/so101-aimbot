@@ -1,0 +1,205 @@
+diff --git a/README.md b/README.md
+index e4a583b..a4d0477 100644
+--- a/README.md
++++ b/README.md
+@@ -62,6 +62,36 @@ pixi run python scripts/run_arm_smoke.py
+ 
+ Set `port` and `dry_run: false` in `configs/robot.yaml` to talk to a real SO-101.
+ 
++## Benchmarks (no arm needed)
++
++Measure where the time per target goes. Results print to the terminal and are
++saved under `outputs/bench/` (git-ignored).
++
++```bash
++pixi run bench-perception            # perception stages on synthetic Gridshot frames
++pixi run bench-motion                # predicted arm move times from a dry-run sweep
++pixi run bench-budget                # combine both into time per target and a projected score
++```
++
++`bench-perception` times capture, detection, selection and planning, and on
++synthetic frames scores detection against the known answer. For real numbers,
++open Gridshot on the captured monitor and start a round during the countdown:
++
++```bash
++pixi run bench-perception --source display --scales 1 0.5 --save-frames 20
++pixi run bench-perception --source frames --frames-dir outputs/bench/frames_<stamp>
++```
++
++`bench-motion` runs the real `MouseController` against a dry-run arm. The
++streamed time (samples x `dt_s`) is a lower bound for the same move on the arm.
++It also reports how far the mouse leaves the pad plane mid-slide and which pad
++directions IK cannot reach. `--limits-scale 1 2 4` shows what raising the
++limits in `configs/robot.yaml` would buy.
++
++`bench-budget` tags each line as measured, config or assumed. Settle time and
++gripper travel are assumptions (`--settle-s`, `--gripper-s`) until measured on
++the arm. On the arm, `pixi run main` prints the same stages for every move.
++
+ Tests:
+ 
+ ```bash
+diff --git a/main.py b/main.py
+index 24baab5..b7ff248 100644
+--- a/main.py
++++ b/main.py
+@@ -6,6 +6,8 @@ from __future__ import annotations
+ import os
+ os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
+ 
++import time
++
+ import cv2
+ 
+ from so101_aimbot.config import load_config
+@@ -34,7 +36,9 @@ def main() -> None:
+ 
+         while True:
+             # This happens only after the previous move and click have completed.
++            capture_start = time.perf_counter()
+             frame = camera.read_latest()
++            capture_ms = (time.perf_counter() - capture_start) * 1000.0
+             cv2.imshow(WINDOW_NAME, frame)
+             if cv2.waitKey(1) & 0xFF == ord("q"):
+                 break
+@@ -47,11 +51,13 @@ def main() -> None:
+             cursor = step.perception.cursor
+             target = step.perception.selected
+             if cursor is not None and target is not None:
++                timings = {"capture": capture_ms, **step.timings_ms}
+                 print(
+                     "target "
+                     f"px=({target.x - cursor.x:+.1f}, "
+                     f"{target.y - cursor.y:+.1f}) "
+-                    f"mm=({command.dx:+.2f}, {command.dy:+.2f})"
++                    f"mm=({command.dx:+.2f}, {command.dy:+.2f}) "
++                    "ms: " + " ".join(f"{k}={v:.0f}" for k, v in timings.items())
+                 )
+     except KeyboardInterrupt:
+         pass
+diff --git a/pyproject.toml b/pyproject.toml
+index 3a6bdf7..dcf6729 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -54,3 +54,7 @@ test = "pytest"
+ [tool.pixi.tasks]
+ main = "python main.py"
+ perception = "python scripts/run_perception.py"
++bench-perception = "python scripts/bench_perception.py"
++bench-motion = "python scripts/bench_motion.py"
++bench-budget = "python scripts/bench_budget.py"
++bench-latency = "python scripts/bench_latency.py"
+diff --git a/src/so101_aimbot/pipeline.py b/src/so101_aimbot/pipeline.py
+index 48940f2..a4768c1 100644
+--- a/src/so101_aimbot/pipeline.py
++++ b/src/so101_aimbot/pipeline.py
+@@ -2,7 +2,8 @@
+ 
+ from __future__ import annotations
+ 
+-from dataclasses import dataclass
++from contextlib import nullcontext
++from dataclasses import dataclass, field
+ from typing import Any
+ 
+ import numpy as np
+@@ -11,6 +12,7 @@ from numpy.typing import NDArray
+ from so101_aimbot.config import load_config
+ from so101_aimbot.control.arm import ArmController
+ from so101_aimbot.control.mouse import MouseController
++from so101_aimbot.eval.timing import StageTimer
+ from so101_aimbot.perception.detect import detect_cursor, detect_targets
+ from so101_aimbot.perception.preprocess import find_game_corners, warp_game_region
+ from so101_aimbot.perception.select import select_nearest_target
+@@ -25,6 +27,8 @@ class PipelineStep:
+     frames: FrameBundle
+     perception: PerceptionResult
+     command: MouseCommand | None
++    # Wall-clock milliseconds per stage: perceive, plan, move, click.
++    timings_ms: dict[str, float] = field(default_factory=dict)
+ 
+ 
+ class Pipeline:
+@@ -94,7 +98,7 @@ class Pipeline:
+         _, perception = self.perceive(frame)
+         return self.plan_perception(perception)
+ 
+-    def execute(self, command: MouseCommand) -> None:
++    def execute(self, command: MouseCommand, *, timer: StageTimer | None = None) -> None:
+         """Move, wait for the controller to settle, and then click."""
+         if not self.actuate:
+             return
+@@ -104,22 +108,32 @@ class Pipeline:
+         # MouseCommand is already expressed in the controller's pad axes.
+         # move_xy_mm is synchronous and waits for the arm to settle.
+         if abs(command.dx) > 1e-9 or abs(command.dy) > 1e-9:
+-            self.mouse.move_xy_mm(-command.dy, -command.dx)
++            with timer.stage("move") if timer else nullcontext():
++                self.mouse.move_xy_mm(-command.dy, -command.dx)
+ 
+         # This is deliberately after the blocking move.
+         if command.click:
+-            self.mouse.click()
++            with timer.stage("click") if timer else nullcontext():
++                self.mouse.click()
+ 
+     def run_once(self, frame: NDArray[np.uint8]) -> PipelineStep:
+         """Process and, when enabled, execute one target from one frame."""
+-        frames, perception = self.perceive(frame)
+-        command = self.plan_perception(perception)
++        timer = StageTimer()
++        with timer.stage("perceive"):
++            frames, perception = self.perceive(frame)
++        with timer.stage("plan"):
++            command = self.plan_perception(perception)
+         if command is not None:
+             if abs(command.dx) <= 3.5 and abs(command.dy) <= 3.5:
+                 command.click = True
+             
+-            self.execute(command)
+-        return PipelineStep(frames=frames, perception=perception, command=command)
++            self.execute(command, timer=timer)
++        return PipelineStep(
++            frames=frames,
++            perception=perception,
++            command=command,
++            timings_ms=timer.lap(),
++        )
+ 
+     def tick(self, frame: NDArray[np.uint8]) -> MouseCommand | None:
+         """Compatibility wrapper returning only the generated command."""
+diff --git a/tests/test_pipeline.py b/tests/test_pipeline.py
+index e12a4a1..57785a5 100644
+--- a/tests/test_pipeline.py
++++ b/tests/test_pipeline.py
+@@ -115,3 +115,30 @@ def test_run_once_does_nothing_without_cursor_or_target(
+ 
+     assert step.command is None
+     assert mouse.events == []
++
++
++def test_run_once_reports_stage_timings(monkeypatch: pytest.MonkeyPatch) -> None:
++    mouse = FakeMouse()
++    pipeline = Pipeline(
++        mouse=mouse,  # type: ignore[arg-type]
++        perception_config={},
++        robot_config={},
++        actuate=True,
++    )
++    frame = np.zeros((8, 8, 3), dtype=np.uint8)
++    # Target on the cursor: the pipeline moves (a tiny amount) and clicks.
++    perception = PerceptionResult(
++        targets=[Target(101.0, 100.0, radius_px=10.0)],
++        cursor=CursorState(100.0, 100.0),
++        selected=Target(101.0, 100.0, radius_px=10.0),
++    )
++    monkeypatch.setattr(
++        pipeline,
++        "perceive",
++        lambda _: (FrameBundle(raw=frame), perception),
++    )
++
++    step = pipeline.run_once(frame)
++
++    assert list(step.timings_ms) == ["perceive", "plan", "move", "click"]
++    assert all(ms >= 0.0 for ms in step.timings_ms.values())

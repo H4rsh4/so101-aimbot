@@ -1,0 +1,77 @@
+{
+  "created": "20261207_090457",
+  "pause_s": 0.3,
+  "trials": 40,
+  "configs": {
+    "display": {
+      "source": "display",
+      "drain": 0,
+      "frame_size": [
+        2560,
+        1440
+      ],
+      "name": "display",
+      "count": 40,
+      "mean_ms": 33.572949999870616,
+      "p50_ms": 26.031649998913053,
+      "p95_ms": 55.98261998893577,
+      "max_ms": 56.89779999374878
+    },
+    "webcam drain=0": {
+      "source": "webcam",
+      "drain": 0,
+      "frame_size": [
+        1920,
+        1080
+      ],
+      "name": "webcam drain=0",
+      "count": 40,
+      "mean_ms": 58.94251749996329,
+      "p50_ms": 59.57844999647932,
+      "p95_ms": 75.62135999542079,
+      "max_ms": 78.06929999787826
+    },
+    "webcam drain=1": {
+      "source": "webcam",
+      "drain": 1,
+      "frame_size": [
+        1920,
+        1080
+      ],
+      "name": "webcam drain=1",
+      "count": 40,
+      "mean_ms": 67.94154749950394,
+      "p50_ms": 72.87094999628607,
+      "p95_ms": 79.27647999531469,
+      "max_ms": 92.88199999718927
+    },
+    "webcam drain=2": {
+      "source": "webcam",
+      "drain": 2,
+      "frame_size": [
+        1920,
+        1080
+      ],
+      "name": "webcam drain=2",
+      "count": 40,
+      "mean_ms": 81.42962750134757,
+      "p50_ms": 74.22990000486607,
+      "p95_ms": 139.9160249966371,
+      "max_ms": 153.47400000609923
+    },
+    "webcam drain=8": {
+      "source": "webcam",
+      "drain": 8,
+      "frame_size": [
+        1920,
+        1080
+      ],
+      "name": "webcam drain=8",
+      "count": 40,
+      "mean_ms": 271.7652024999552,
+      "p50_ms": 276.4530000058585,
+      "p95_ms": 338.55952500962303,
+      "max_ms": 342.11990000039805
+    }
+  }
+}

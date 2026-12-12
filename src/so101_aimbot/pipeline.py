@@ -14,7 +14,8 @@ import dataclasses
 import math
 import threading
 import time
-from dataclasses import dataclass
+from contextlib import nullcontext
+from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 
 import cv2
@@ -24,6 +25,7 @@ from numpy.typing import NDArray
 from so101_aimbot.config import load_config
 from so101_aimbot.control.arm import ArmController
 from so101_aimbot.control.mouse import MouseController
+from so101_aimbot.eval.timing import StageTimer
 from so101_aimbot.perception.detect import (
     center_cursor,
     center_on_target,
@@ -56,6 +58,8 @@ class PipelineStep:
     frames: FrameBundle
     perception: PerceptionResult
     command: MouseCommand | None
+    # Wall-clock milliseconds per stage: perceive, plan, move, click.
+    timings_ms: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -313,6 +317,7 @@ class Pipeline:
         command: MouseCommand,
         *,
         on_pressed: Callable[[], None] | None = None,
+        timer: StageTimer | None = None,
     ) -> None:
         """Move, wait for the controller to settle, and then click."""
         if not self.actuate:
@@ -323,19 +328,29 @@ class Pipeline:
         # Screen right is mouse-left negative and screen down is mouse-forward
         # negative. move_mouse_mm is synchronous and waits for the arm to settle.
         if abs(command.dx) > 1e-9 or abs(command.dy) > 1e-9:
-            self.mouse.move_mouse_mm(-command.dy, -command.dx)
+            with timer.stage("move") if timer else nullcontext():
+                self.mouse.move_mouse_mm(-command.dy, -command.dx)
 
         # This is deliberately after the blocking move.
         if command.click:
-            self.mouse.click(on_pressed=on_pressed)
+            with timer.stage("click") if timer else nullcontext():
+                self.mouse.click(on_pressed=on_pressed)
 
     def run_once(self, frame: NDArray[np.uint8]) -> PipelineStep:
         """Process and, when enabled, execute one target from one frame."""
-        frames, perception = self.perceive(frame)
-        command = self.plan_perception(perception)
+        timer = StageTimer()
+        with timer.stage("perceive"):
+            frames, perception = self.perceive(frame)
+        with timer.stage("plan"):
+            command = self.plan_perception(perception)
         if command is not None:
-            self.execute(command)
-        return PipelineStep(frames=frames, perception=perception, command=command)
+            self.execute(command, timer=timer)
+        return PipelineStep(
+            frames=frames,
+            perception=perception,
+            command=command,
+            timings_ms=timer.lap(),
+        )
 
     def tick(self, frame: NDArray[np.uint8]) -> MouseCommand | None:
         """Compatibility wrapper returning only the generated command."""

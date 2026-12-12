@@ -255,3 +255,30 @@ def test_control_worker_reports_target_time_budget() -> None:
         for k in ("wait_ms", "plan_ms", "motion_ms", "settle_ms", "click_ms", "other_ms")
     )
     assert phases == pytest.approx(float(done["cycle_ms"]), abs=1e-6)
+
+
+def test_run_once_reports_stage_timings(monkeypatch: pytest.MonkeyPatch) -> None:
+    mouse = FakeMouse()
+    pipeline = Pipeline(
+        mouse=mouse,  # type: ignore[arg-type]
+        perception_config={},
+        robot_config={},
+        actuate=True,
+    )
+    frame = np.zeros((8, 8, 3), dtype=np.uint8)
+    # Target on the cursor: the pipeline moves (a tiny amount) and clicks.
+    perception = PerceptionResult(
+        targets=[Target(101.0, 100.0, radius_px=10.0)],
+        cursor=CursorState(100.0, 100.0),
+        selected=Target(101.0, 100.0, radius_px=10.0),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "perceive",
+        lambda _: (FrameBundle(raw=frame), perception),
+    )
+
+    step = pipeline.run_once(frame)
+
+    assert list(step.timings_ms) == ["perceive", "plan", "move", "click"]
+    assert all(ms >= 0.0 for ms in step.timings_ms.values())

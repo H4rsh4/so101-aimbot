@@ -1,0 +1,59 @@
+{
+  "model": "scripts/bench_budget.py: per target = capture + perception + streamed moves + settle per iteration, then gripper close/open + click hold",
+  "median_first_move_mm": 28.35070709257221,
+  "assumed": {
+    "settle_ms": 100.0,
+    "gripper_one_way_ms": 100.0
+  },
+  "score_per_hit": 100,
+  "goal_score": 5000,
+  "goal_ms_per_target": {
+    "30": 588.2352941176471,
+    "60": 1176.4705882352941
+  },
+  "scenarios": [
+    {
+      "name": "Now",
+      "total_ms": 2385.4491486735324,
+      "parts": {
+        "capture": 74.49010000027556,
+        "perception": 516.4341999998214,
+        "first move": 669.5248486734353,
+        "correction": 224.99999999999997,
+        "settle": 200.0,
+        "gripper": 200.0,
+        "click hold": 500.0
+      }
+    },
+    {
+      "name": "Arm-side fixes",
+      "total_ms": 1227.0355844883395,
+      "parts": {
+        "capture": 37.24505000013778,
+        "perception": 258.2170999999107,
+        "first move": 531.573434488291,
+        "correction": 0.0,
+        "settle": 100.0,
+        "gripper": 200.0,
+        "click hold": 100.0
+      }
+    },
+    {
+      "name": "+ faster crosshair search",
+      "total_ms": 1031.486734488544,
+      "parts": {
+        "capture": 37.24505000013778,
+        "perception": 62.66825000011522,
+        "first move": 531.573434488291,
+        "correction": 0.0,
+        "settle": 100.0,
+        "gripper": 200.0,
+        "click hold": 100.0
+      }
+    }
+  ],
+  "scenario_notes": {
+    "Arm-side fixes": "click hold 0.5 s -> 0.1 s; click on arrival (1 frame per target, no correction move); Ruckig limits x2",
+    "+ faster crosshair search": "perception at the cost measured for the 0.5x frame. The 0.5x crosshair detector itself is NOT usable (it picks the wrong '+'); this is a target, not a result"
+  }
+}

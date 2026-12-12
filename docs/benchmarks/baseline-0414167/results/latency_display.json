@@ -1,0 +1,52 @@
+{
+  "created": "20261207_090219",
+  "source": "display",
+  "stimulus_size": [
+    2560,
+    1440
+  ],
+  "opencv": "5.0.0",
+  "configs": {
+    "display": {
+      "source": "display",
+      "drain": 0,
+      "hits": 0,
+      "missed": 30,
+      "polls_mean": NaN,
+      "stages": [
+        {
+          "name": "waiting",
+          "count": 0,
+          "mean_ms": NaN,
+          "p50_ms": NaN,
+          "p95_ms": NaN,
+          "max_ms": NaN
+        },
+        {
+          "name": "capture",
+          "count": 0,
+          "mean_ms": NaN,
+          "p50_ms": NaN,
+          "p95_ms": NaN,
+          "max_ms": NaN
+        },
+        {
+          "name": "perceive",
+          "count": 0,
+          "mean_ms": NaN,
+          "p50_ms": NaN,
+          "p95_ms": NaN,
+          "max_ms": NaN
+        },
+        {
+          "name": "latency",
+          "count": 0,
+          "mean_ms": NaN,
+          "p50_ms": NaN,
+          "p95_ms": NaN,
+          "max_ms": NaN
+        }
+      ]
+    }
+  }
+}
