@@ -1,31 +1,36 @@
 # SO-101 Aimbot
 
-An SO-101 arm plays Gridshot. Each frame goes through perception (find the screen, detect targets and the cursor), planning (mouse delta and click), then control.
+An SO-101 robot arm plays [Gridshot](https://aimcrane.com/aim-trainer) by physically moving and clicking a real mouse. A camera or screen capture watches the game, and the arm moves the mouse to hit targets.
+
+[Watch the demo video](project-docs/team-11-demo-video.mp4)
+
+## Method
+
+1. **Perception**: grab a frame, find the game screen, then detect the targets and the cursor. Pick the target nearest the cursor.
+2. **Planning**: convert the target-to-cursor offset from pixels to millimetres of mouse travel, then solve inverse kinematics and build a smooth joint trajectory with [Ruckig](https://github.com/pantor/ruckig)
+3. **Control**: move the arm, take a fresh frame to correct any error, then click with the gripper
+
+Perception and control run on separate threads so a new frame is always ready as soon as the arm stops
 
 ## Setup
 
-Requires [Pixi](https://pixi.prefix.dev/latest/)
+Requires [Python](https://www.python.org/downloads) and [Pixi](https://pixi.prefix.dev/latest). From the project root:
 
 ```bash
 pixi install
 ```
 
-The frame source is `configs/camera.yaml`. Use `source: clip` with `clip_path` for a recording, `source: webcam` for a live camera, or `source: display` to capture a monitor. For display, `index` selects the monitor (`0` is the first, `1` the second).
-
-Update `port` and `robot_id` in `configs/robot.yaml`
-- Use `pixi run lerobot-find-port` to detect the port
-- Use `pixi run lerobot-calibrate --robot.type=so101_follower --robot.port=<PORT> --robot.id=<ROBOT_ID>` to calibrate the robot
-
-`configs/mouse.yaml` stores how many cursor pixels one inch of mouse travel
-produces (`cursor_px_per_inch`). With CPI and in-game sensitivity fixed, that
-is 800. The planner divides a cursor pixel error by that scale to get pad
-millimetres. Game resolution and the perception warp size are not part of it.
-
-To overwrite the scale from a measured move (pad millimetres, cursor pixels):
-
-```bash
-pixi run python scripts/run_calibration.py --mouse-mm 25.4 --cursor-px 800
-```
+1. **Frame source**: in `configs/camera.yaml`, set `source` to `clip` (a recording, with `clip_path`), `webcam`, or `display` (`index` picks the monitor).
+2. **Robot**: set `port` and `robot_id` in `configs/robot.yaml`, then calibrate:
+   ```bash
+   pixi run lerobot-find-port
+   pixi run lerobot-calibrate --robot.type=so101_follower --robot.port=<PORT> --robot.id=<ROBOT_ID>
+   ```
+3. **Teach home**: place the arm so the gripper holds the mouse at its rest spot on the pad, then save that pose as home:
+   ```bash
+   pixi run python scripts/run_calibration.py --teach-home
+   ```
+4. **Mouse gain**: set `cursor_px_per_inch` in `configs/mouse.yaml` (cursor pixels per inch of mouse travel).
 
 ## Run
 
@@ -35,7 +40,7 @@ pixi run main
 
 ## Components
 
-Perception viewer. Shows the raw camera and a warped overlay of targets and the cursor. Press `q` to quit.
+Perception viewer. Shows the raw frame and an overlay of targets and the cursor. Press `q` to quit:
 
 ```bash
 pixi run perception
@@ -56,19 +61,8 @@ pixi run python scripts/run_gripper_calibration.py --test-click
 pixi run python scripts/run_gripper_calibration.py --open 70 --closed 5
 ```
 
-Arm / pad smoke test (dry-run by default). Short `move_polar`, oversize move with lift→home→continue, then `click`.
+Arm test:
 
 ```bash
 pixi run python scripts/run_arm_smoke.py
-```
-
-Set `port` and `dry_run: false` in `configs/robot.yaml` to talk to a real SO-101.
-
-Tests:
-
-```bash
-pixi run test
-pixi run -e dev pytest tests/perception
-pixi run -e dev pytest tests/planning
-pixi run -e dev pytest tests/control
 ```
