@@ -30,7 +30,7 @@ pixi install
    ```bash
    pixi run python scripts/run_calibration.py --teach-home
    ```
-4. **Mouse gain**: set `cursor_px_per_inch` in `configs/mouse.yaml` (cursor pixels per inch of mouse travel).
+4. **Mouse calibration**: set `cursor_px_per_inch` in `configs/mouse.yaml` (cursor pixels per inch of mouse travel).
 
 ## Run
 
