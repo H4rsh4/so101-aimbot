@@ -2,7 +2,7 @@
 
 An SO-101 robot arm plays [Gridshot](https://aimcrane.com/aim-trainer) by physically moving and clicking a real mouse. A camera or screen capture watches the game, and the arm moves the mouse to hit targets.
 
-[Watch the demo video](project-docs/team-11-demo-video.mp4)
+https://github.com/user-attachments/assets/660e74f2-c655-4cd9-9b6b-d23495c479ea
 
 ## Method
 
