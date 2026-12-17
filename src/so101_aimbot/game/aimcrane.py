@@ -200,7 +200,8 @@ class AimCraneSession:
         time.sleep(0.4)
         try:
             with mss.MSS() as sct:
-                monitor = sct.monitors[1]
+                # The whole desktop: Chrome may open on any monitor.
+                monitor = sct.monitors[0]
                 shot = np.asarray(sct.grab(monitor))[:, :, :3]
         finally:
             canvas.evaluate("c => { c.style.outline = ''; c.style.outlineOffset = ''; }")

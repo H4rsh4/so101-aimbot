@@ -3,6 +3,11 @@
 Writes ``outputs/bench/<run_id>/`` with per-frame, per-move and per-target
 CSVs, ``summary.json``, ``report.md`` and figures, and appends one row to
 ``outputs/bench/runs_summary.csv`` for comparing runs.
+
+``--game aimcrane`` (``pixi run play``) also opens AimCrane, sets it up from
+``configs/aimcrane.yaml``, captures only the game canvas, works out the
+planner's scales from the game settings, the canvas size and the arm's mouse
+CPI, starts the round and saves the official result in ``game.json``.
 """
 
 from __future__ import annotations
@@ -12,8 +17,10 @@ import json
 import os
 import threading
 import time
+from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
+from typing import Any, Callable
 
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
@@ -45,6 +52,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_BENCH_DIR,
                         help=f"Parent directory for run folders (default: {DEFAULT_BENCH_DIR}).")
     parser.add_argument("--note", default="", help="Free-text note saved with the run.")
+    parser.add_argument("--game", choices=["manual", "aimcrane"], default="manual",
+                        help="manual: you set up the game and configs/camera.yaml (default). "
+                             "aimcrane: open and start AimCrane from configs/aimcrane.yaml.")
+    parser.add_argument("--mouse-cpi", type=float, default=800.0,
+                        help="Counts per inch of the mouse the arm holds, for --game aimcrane "
+                             "(default 800: the team's SteelSeries mouse; forward slides on "
+                             "the arm read 740-791 counts per inch).")
+    parser.add_argument("--mouse-cpi-x", type=float, default=None,
+                        help="Counts per inch the game actually sees on sideways (cursor x) "
+                             "slides, if the mouse loses counts on them (default: --mouse-cpi).")
+    parser.add_argument("--mouse-cpi-y", type=float, default=None,
+                        help="The same for forward/back (cursor y) slides (default: --mouse-cpi).")
     return parser.parse_args()
 
 
@@ -69,19 +88,65 @@ def main() -> None:
     started = datetime.now()
     run_id = started.strftime("%Y%m%d_%H%M%S")
     run_dir = args.output_dir.resolve() / run_id
+    web = args.game == "aimcrane"
 
     perception_config = load_config("perception")
     robot_config = load_config("robot")
+    if web:
+        from so101_aimbot.game.aimcrane import GameSettings
+
+        settings = GameSettings.from_config()
+        args.duration = float(settings.length_s) + 10.0
     recorder = BenchRecorder()
     arm = ArmController(config=robot_config)
     mouse = MouseController(arm, config=robot_config)
     pipeline: Pipeline | None = None
+    session: Any = None
+    calibration: Any = None
+    page_result: dict[str, Any] = {}
+    camera_factory: Callable[[], Any] = Camera
 
     try:
         mouse.connect()
         arm.home()
-        wait_for_enter("Robot homed. Press Enter to start (same as main.py).")
-        countdown(args.countdown)
+
+        if web:
+            from so101_aimbot.game.aimcrane import (
+                AimCraneSession,
+                calibration_for,
+                perception_overrides,
+            )
+            from so101_aimbot.planning.calibrate import set_calibration_override
+
+            wait_for_enter(
+                "Robot homed. Press Enter to open AimCrane and play one round.\n"
+                "Hands off the mouse and touchpad once the game opens; "
+                "Escape or q stops the robot.",
+            )
+            session = AimCraneSession(settings)
+            canvas = session.open()
+            calibration = calibration_for(settings, canvas.width, args.mouse_cpi)
+            cpi_x = args.mouse_cpi_x or args.mouse_cpi
+            cpi_y = args.mouse_cpi_y or args.mouse_cpi
+            calibration = replace(
+                calibration,
+                px_per_mm_x=calibration.px_per_mm_x * cpi_x / args.mouse_cpi,
+                px_per_mm_y=calibration.px_per_mm_y * cpi_y / args.mouse_cpi,
+            )
+            set_calibration_override(calibration)
+            perception_config = {**perception_config, **perception_overrides()}
+            region = canvas.region()
+            camera_factory = lambda: Camera(  # noqa: E731
+                source="display", config={"index": 0}, region=region
+            )
+            print(
+                f"Canvas {canvas.width}x{canvas.height} at ({canvas.left}, {canvas.top}); "
+                f"{calibration.px_per_mm_x:.2f} px/mm sideways ({cpi_x:g} CPI), "
+                f"{calibration.px_per_mm_y:.2f} px/mm forward ({cpi_y:g} CPI)"
+            )
+        else:
+            wait_for_enter("Robot homed. Press Enter to start (same as main.py).")
+            countdown(args.countdown)
 
         pipeline = Pipeline(
             mouse=mouse,
@@ -90,8 +155,10 @@ def main() -> None:
             actuate=True,
             event_callback=recorder.callback,
         )
+        if session is not None:
+            session.arm()  # Start, then a click on the canvas for pointer lock
         recorder.started_at = time.perf_counter()
-        pipeline.start(camera_factory=Camera)
+        pipeline.start(camera_factory=camera_factory)
         deadline = recorder.started_at + max(args.duration, 0.1)
 
         quit_event = threading.Event()
@@ -102,12 +169,26 @@ def main() -> None:
 
         listener = keyboard.Listener(on_press=on_quit_press)
         listener.start()
-        print(f"Recording {args.duration:.0f}s. Press q to stop the robot.")
+        if web:
+            print("Playing. Escape or q stops the robot.")
+        else:
+            print(f"Recording {args.duration:.0f}s. Press q to stop the robot.")
         announced = False
+        next_page_check = 0.0
         # Keep playing past the recording window, as main.py does, so the
         # benchmark never cuts the game short.
         while pipeline.running and not quit_event.is_set():
-            if not announced and time.perf_counter() >= deadline:
+            now = time.perf_counter()
+            if session is not None:
+                # Pointer lock goes when the round ends or on Escape. Stop at
+                # once so the arm does not click around the results page.
+                if now >= next_page_check:
+                    next_page_check = now + 0.1
+                    if session.finished():
+                        break
+                if now >= deadline:
+                    break
+            elif not announced and now >= deadline:
                 print(f"Recording done ({args.duration:.0f}s). Robot keeps playing; press q to stop.")
                 announced = True
             time.sleep(0.02)
@@ -121,17 +202,46 @@ def main() -> None:
             pipeline.stop()
             pipeline.join(timeout=15.0)
         arm.disconnect()
+        if session is not None:
+            try:
+                run_dir.mkdir(parents=True, exist_ok=True)
+                page_result = session.results(screenshot=str(run_dir / "aimcrane_result.png"))
+            finally:
+                session.close()
+                from so101_aimbot.planning.calibrate import set_calibration_override
+
+                set_calibration_override(None)
 
     # Only the first --duration seconds count toward the report.
     recorder.write_csvs(run_dir, until_s=duration_s)
-    meta = {
+    meta: dict[str, Any] = {
         "run_id": run_id,
         "started": started.isoformat(timespec="seconds"),
         "duration_s": duration_s,
         "note": args.note,
+        "source": "arm+aimcrane" if web else "arm",
         "perception_config": {k: perception_config.get(k) for k in TRACKED_PERCEPTION_KEYS},
         "robot_config": {k: robot_config.get(k) for k in TRACKED_ROBOT_KEYS},
     }
+    if session is not None:
+        meta["aimcrane"] = session.describe()
+        meta["mouse_cpi"] = args.mouse_cpi
+        meta["mouse_cpi_x"] = args.mouse_cpi_x or args.mouse_cpi
+        meta["mouse_cpi_y"] = args.mouse_cpi_y or args.mouse_cpi
+        if calibration is not None:
+            meta["calibration"] = asdict(calibration)
+        raw_text = page_result.pop("raw_text", "")
+        game_result: dict[str, Any] = {
+            "source": "aimcrane page",
+            "duration_s": duration_s,
+            **page_result,
+            "hits_per_min": 60.0 * page_result.get("hits", 0.0) / max(duration_s, 1e-9),
+            "results_text": raw_text,
+        }
+        if "accuracy_pct" in page_result:
+            game_result["accuracy"] = page_result["accuracy_pct"] / 100.0
+        (run_dir / "game.json").write_text(json.dumps(game_result, indent=2), encoding="utf-8")
+        print(f"AimCrane result: {page_result or 'not found on the page'}")
     (run_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
     summary, paths = build_report(run_dir)

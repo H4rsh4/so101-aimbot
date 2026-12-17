@@ -5,8 +5,8 @@
 # than a straight pixel ratio would give.
 # cursor_px_per_inch: 300
 
-cursor_px_per_inch_x: 230
-cursor_px_per_inch_y: 220
+cursor_px_per_inch_x: 524
+cursor_px_per_inch_y: 423
 # Horizontal FOV and the game view width in captured pixels (the Gridshot
 # canvas measures 1588 px wide on the 1920x1080 capture). Remove both to fall
 # back to the linear scale.
