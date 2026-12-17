@@ -1,0 +1,43 @@
+# Trial recording: `pixi run trial` plays one AimCrane round with the arm and
+# records the game screen and the cameras below into
+# outputs/bench/<run_id>/video/, next to the run's logs. `pixi run trial-check`
+# records a few seconds of each stream without the arm, to check framing.
+#
+# Device names are DirectShow names, as `pixi run trial-check` lists them.
+
+screen:
+  enabled: true
+  # DXGI output on the default GPU (ffmpeg ddagrab). 0 is the primary monitor,
+  # where Chrome opens the game: the 1920x1080 Dell (NVIDIA GPU) or the
+  # laptop's own 2560x1600 panel (AMD iGPU).
+  output_idx: 0
+  # true when the display is on the NVIDIA GPU (frames go straight to NVENC);
+  # false on the laptop panel, whose frames are on the AMD GPU and are copied
+  # to memory first (NVENC fails with "Invalid argument" otherwise).
+  gpu_frames: true
+  fps: 60
+
+cameras:
+  overhead:
+    # Unplugged since the desk change of 2026-12-18.
+    enabled: false
+    device: HD Pro Webcam C920
+    # MJPEG is copied as it arrives (no CPU cost during the round) and
+    # re-encoded to H.264 afterwards.
+    input: {vcodec: mjpeg, video_size: 1920x1080, framerate: 30}
+    # log2 seconds (-6 = 1/64 s). On auto exposure the C920 drops to ~17 fps
+    # in this room and smears the mouse. Set before recording through
+    # DirectShow and put back to auto afterwards. null leaves it alone.
+    exposure: -6
+  pixel:
+    enabled: true
+    # The phone as a Windows 11 connected camera (Bluetooth & devices >
+    # Mobile devices), over Wi-Fi. It only offers 1280x720 at 30 fps.
+    device: Pixel 9 Pro (Windows Virtual Camera)
+    input: {pixel_format: nv12, video_size: 1280x720, framerate: 30}
+    exposure: null
+
+# h264_nvenc encodes on the GPU; libx264 is used if NVENC is not available.
+encoder: h264_nvenc
+quality: 23          # NVENC constant QP / x264 CRF: lower is better and larger
+keep_raw: false      # keep the C920's MJPEG file after re-encoding it

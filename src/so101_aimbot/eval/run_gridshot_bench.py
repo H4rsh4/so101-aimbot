@@ -8,6 +8,11 @@ CSVs, ``summary.json``, ``report.md`` and figures, and appends one row to
 ``configs/aimcrane.yaml``, captures only the game canvas, works out the
 planner's scales from the game settings, the canvas size and the arm's mouse
 CPI, starts the round and saves the official result in ``game.json``.
+
+``--record`` (``pixi run trial``) also records the game screen and the
+cameras in ``configs/recording.yaml`` into ``<run_id>/video/`` from Enter to
+the results page. Every run's ``meta.json`` stores the
+wall clock of the logs' ``t_s = 0`` (``clock.t0_unix_s``).
 """
 
 from __future__ import annotations
@@ -30,6 +35,7 @@ from so101_aimbot.config import load_config
 from so101_aimbot.control import ArmController, MouseController
 from so101_aimbot.eval.recorder import DEFAULT_BENCH_DIR, BenchRecorder
 from so101_aimbot.eval.report import build_report, format_console
+from so101_aimbot.eval.trial_capture import wall_clock_offset
 from so101_aimbot.perception import Camera
 from so101_aimbot.pipeline import Pipeline
 
@@ -67,6 +73,9 @@ def parse_args() -> argparse.Namespace:
                              "slides, if the mouse loses counts on them (default: --mouse-cpi).")
     parser.add_argument("--mouse-cpi-y", type=float, default=None,
                         help="The same for forward/back (cursor y) slides (default: --mouse-cpi).")
+    parser.add_argument("--record", action="store_true",
+                        help="Record the game screen and the cameras in configs/recording.yaml "
+                             "into <run>/video/.")
     return parser.parse_args()
 
 
@@ -108,10 +117,20 @@ def main() -> None:
     calibration: Any = None
     page_result: dict[str, Any] = {}
     camera_factory: Callable[[], Any] = Camera
+    capture: Any = None
+    t0_unix_s: float | None = None
 
     try:
         mouse.connect()
         arm.home()
+
+        def start_capture() -> None:
+            nonlocal capture
+            if args.record:
+                from so101_aimbot.eval.trial_capture import TrialCapture
+
+                capture = TrialCapture(run_dir / "video")
+                capture.start()
 
         if web:
             from so101_aimbot.game.aimcrane import (
@@ -126,6 +145,7 @@ def main() -> None:
                 "Hands off the mouse and touchpad once the game opens; "
                 "Escape or q stops the robot.",
             )
+            start_capture()
             session = AimCraneSession(settings)
             canvas = session.open()
             calibration = calibration_for(settings, canvas.width, args.mouse_cpi)
@@ -149,6 +169,7 @@ def main() -> None:
             )
         else:
             wait_for_enter("Robot homed. Press Enter to start (same as main.py).")
+            start_capture()
             countdown(args.countdown)
 
         pipeline = Pipeline(
@@ -158,9 +179,12 @@ def main() -> None:
             actuate=True,
             event_callback=recorder.callback,
         )
+        if capture is not None:
+            capture.ensure_running()  # no trial without its videos
         if session is not None:
             session.arm()  # Start, then a click on the canvas for pointer lock
         recorder.started_at = time.perf_counter()
+        t0_unix_s = recorder.started_at + wall_clock_offset()
         pipeline.start(camera_factory=camera_factory)
         deadline = recorder.started_at + max(args.duration, 0.1)
 
@@ -214,6 +238,11 @@ def main() -> None:
                 from so101_aimbot.planning.calibrate import set_calibration_override
 
                 set_calibration_override(None)
+        if capture is not None:
+            try:
+                capture.stop()
+            except Exception as exc:  # keep the run's logs even if a recorder misbehaves
+                print(f"[capture] stopping failed: {exc}")
 
     # Only the first --duration seconds count toward the report.
     recorder.write_csvs(run_dir, until_s=duration_s)
@@ -225,7 +254,13 @@ def main() -> None:
         "source": "arm+aimcrane" if web else "arm",
         "perception_config": {k: perception_config.get(k) for k in TRACKED_PERCEPTION_KEYS},
         "robot_config": {k: robot_config.get(k) for k in TRACKED_ROBOT_KEYS},
+        "clock": {"t0_unix_s": t0_unix_s},
     }
+    if capture is not None:
+        meta["video"] = {
+            name: {k: info.get(k) for k in ("device", "frames", "fps", "max_gap_ms")}
+            for name, info in capture.summary.get("streams", {}).items()
+        }
     if session is not None:
         meta["aimcrane"] = session.describe()
         meta["mouse_cpi"] = args.mouse_cpi

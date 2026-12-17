@@ -26,3 +26,7 @@ clips/
 
 # Simulator runs (regenerate with pixi run sim)
 outputs/sim/
+
+# Trial videos (pixi run trial / trial-check): large, kept local
+outputs/bench/*/video/
+outputs/trial_check/
