@@ -67,6 +67,16 @@ class MouseController:
         # it was sent, for the most recent move: how far the servos stopped
         # short. None until the first move (or in dry run before connecting).
         self.last_settle_error_mm: tuple[float, float] | None = None
+        # Sideways travel can be lost after a reversal. The camera data
+        # cannot distinguish play in the arm from friction at the pad.
+        lateral = dict(self.config.get("lateral_deadband_mm") or {})
+        self.lateral_deadband_same_mm = float(lateral.get("same", 0.0))
+        self.lateral_deadband_reverse_mm = float(lateral.get("reverse", 0.0))
+        self._last_lateral_dir = 0
+        # Final slide request in mouse coordinates, after compensation and clipping.
+        self.last_slide_mm = (0.0, 0.0)
+        # Sideways travel added to the most recent move_mouse_mm (signed, mm).
+        self.last_lateral_extra_mm = 0.0
         self.virtual_click = bool(self.config.get("virtual_click", False))
         self._virtual_mouse: Any | None = None
         if self.virtual_click:
@@ -160,13 +170,20 @@ class MouseController:
         self.last_settle_s = 0.0
         self.last_ik_s = 0.0
         self.last_rehomed = False
+        self.last_lateral_extra_mm = 0.0
+        self.last_slide_mm = (0.0, 0.0)
+        self.last_settle_error_mm = None
         if math.hypot(forward_mm, left_mm) <= self.position_tolerance_mm:
             return
 
+        requested = forward_mm, left_mm
+        forward_mm, left_mm = self._slide_request(*requested)
         target = self._mouse_target_xyz(forward_mm, left_mm)
         if not self._on_pad(target):
             self.go_home()
             self.last_rehomed = True
+            # A lift clears the previous loading direction.
+            forward_mm, left_mm = self._slide_request(*requested)
             target = self._mouse_target_xyz(forward_mm, left_mm)
             if not self._on_pad(target):
                 lo, hi = 0.0, 1.0
@@ -176,7 +193,9 @@ class MouseController:
                         lo = mid
                     else:
                         hi = mid
-                target = self._mouse_target_xyz(lo * forward_mm, lo * left_mm)
+                forward_mm, left_mm = lo * forward_mm, lo * left_mm
+                self.last_lateral_extra_mm *= lo
+                target = self._mouse_target_xyz(forward_mm, left_mm)
 
         initial = list(self.arm.commanded_arm[:4])
         start_rel = self.commanded_xyz_mm()[:2] - self.pan_axis_xy_mm
@@ -184,6 +203,19 @@ class MouseController:
         turn_rad = math.atan2(end_rel[1], end_rel[0]) - math.atan2(start_rel[1], start_rel[0])
         initial[0] += math.degrees(turn_rad) * self.kinematics.pan_axis_sign
         self._move_to(target, initial_deg=initial)
+        self.last_slide_mm = forward_mm, left_mm
+        if abs(requested[1]) > self.position_tolerance_mm:
+            self._last_lateral_dir = 1 if left_mm > 0 else -1
+
+    def _slide_request(self, forward_mm: float, left_mm: float) -> tuple[float, float]:
+        """Add the sideways allowance for travel lost on short moves and reversals."""
+        extra = 0.0
+        if abs(left_mm) > self.position_tolerance_mm:
+            reverse = self._last_lateral_dir * left_mm < 0
+            allowance = self.lateral_deadband_reverse_mm if reverse else self.lateral_deadband_same_mm
+            extra = math.copysign(allowance, left_mm)
+        self.last_lateral_extra_mm = extra
+        return forward_mm, left_mm + extra
 
     def _mouse_target_xyz(self, forward_mm: float, left_mm: float) -> np.ndarray:
         """Contact-height point reached by a mouse-frame move from the current goal."""
@@ -219,6 +251,7 @@ class MouseController:
         self._move_to([self.home_xyz_mm[0], self.home_xyz_mm[1], lift_z])
         self._move_to(self.home_xyz_mm)
         self.arm.resync_from_present()
+        self._last_lateral_dir = 0  # set down flat: no tip to undo
 
     def click(self, *, on_pressed: Callable[[], None] | None = None) -> None:
         if self.virtual_click:

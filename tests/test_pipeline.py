@@ -287,6 +287,7 @@ def test_run_once_reports_stage_timings(monkeypatch: pytest.MonkeyPatch) -> None
 def test_control_worker_logs_signed_offsets_and_final_residual() -> None:
     events: list[BenchEvent] = []
     mouse = FakeMouse()
+    mouse.last_slide_mm = (2.0, -7.5)  # type: ignore[attr-defined]
     mouse.last_settle_error_mm = (0.25, -0.5)  # type: ignore[attr-defined]
     pipeline = Pipeline(
         mouse=mouse,  # type: ignore[arg-type]
@@ -327,6 +328,7 @@ def test_control_worker_logs_signed_offsets_and_final_residual() -> None:
     assert (move["px_dx"], move["px_dy"]) == pytest.approx((100.0, -30.0))
     expected = pixel_delta_to_mouse_mm(100.0, -30.0)
     assert (move["cmd_dx_mm"], move["cmd_dy_mm"]) == pytest.approx(expected)
+    assert (move["slide_dx_mm"], move["slide_dy_mm"]) == (7.5, -2.0)
     assert (move["servo_err_x_mm"], move["servo_err_y_mm"]) == pytest.approx((0.25, -0.5))
     assert done["final_seq"] == 2
     assert (done["final_dx_px"], done["final_dy_px"]) == pytest.approx((4.0, -3.0))

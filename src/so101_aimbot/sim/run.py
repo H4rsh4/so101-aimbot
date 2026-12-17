@@ -303,7 +303,13 @@ def run(
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    robot_config = apply_overrides(dict(load_config("robot")), args.robot)
+    # The real rig's sideways allowance is off in the simulator unless --robot
+    # sets it, e.g. --robot lateral_deadband_mm.reverse=9.
+    robot_config = {
+        **load_config("robot"),
+        "lateral_deadband_mm": {"same": 0.0, "reverse": 0.0},
+    }
+    robot_config = apply_overrides(robot_config, args.robot)
     perception_config = apply_overrides(dict(load_config("perception")), args.perception)
     run_dir = args.output_dir.resolve() / datetime.now().strftime("%Y%m%d_%H%M%S")
     web = args.game == "aimcrane"

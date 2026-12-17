@@ -38,7 +38,10 @@ TRACKED_PERCEPTION_KEYS = [
     "frame_delay_s", "max_corrections", "stable_tol_px", "max_stable_frames",
     "respawn_wait_s", "click_radius_ratio", "detect_scale", "cursor_mode",
 ]
-TRACKED_ROBOT_KEYS = ["click_within_px", "short_move_px", "short_move_gain", "motion", "virtual_click"]
+TRACKED_ROBOT_KEYS = [
+    "click_within_px", "short_move_px", "short_move_gain", "motion", "virtual_click",
+    "lateral_deadband_mm",
+]
 
 
 def parse_args() -> argparse.Namespace:

@@ -15,6 +15,12 @@ max_radius_mm: 120.0
 lift_mm: 15.0
 position_tolerance_mm: 0.1
 click_within_px: 10.0
+# Extra sideways travel for motion lost on short moves and reversals. In
+# the first home round (20261216_201459) sideways moves under ~4 mm achieved
+# nothing, longer ones lost 3.5-4.4 mm and reversals ~9 mm.
+lateral_deadband_mm:
+  same: 3.5
+  reverse: 9.0
 short_move_px: 150.0
 short_move_gain: 0.9
 servo_p_coefficient: 72

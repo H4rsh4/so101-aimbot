@@ -11,7 +11,7 @@ from so101_aimbot.control import ArmController, MouseController
 
 @pytest.fixture()
 def mouse() -> MouseController:
-    config = {**load_config("robot"), "dry_run": True, "port": None}
+    config = {**load_config("robot"), "dry_run": True, "port": None, "lateral_deadband_mm": {"same": 0.0, "reverse": 0.0}}
     config["motion"] = {**config["motion"], "dt_s": 0.05}
     arm = ArmController(config)
     controller = MouseController(arm, config=config)
@@ -115,7 +115,8 @@ def test_click_does_not_change_arm(mouse: MouseController) -> None:
 def test_virtual_click_uses_pynput_not_gripper(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    config = {**load_config("robot"), "dry_run": True, "port": None, "virtual_click": True}
+    config = {**load_config("robot"), "dry_run": True, "port": None, "virtual_click": True,
+              "lateral_deadband_mm": {"same": 0.0, "reverse": 0.0}}
     config["motion"] = {**config["motion"], "dt_s": 0.05}
     arm = ArmController(config)
     controller = MouseController(arm, config=config)
@@ -141,3 +142,34 @@ def test_virtual_click_uses_pynput_not_gripper(
 def test_gripper_range_is_validated(mouse: MouseController) -> None:
     with pytest.raises(ValueError, match="between 0 and 100"):
         mouse.arm.set_gripper(101.0)
+
+
+def test_lateral_deadband_lengthens_sideways_moves() -> None:
+    config = {
+        **load_config("robot"),
+        "dry_run": True,
+        "port": None,
+        "lateral_deadband_mm": {"same": 3.0, "reverse": 8.0},
+    }
+    config["motion"] = {**config["motion"], "dt_s": 0.05}
+    arm = ArmController(config)
+    mouse = MouseController(arm, config=config)
+    mouse.connect()
+    arm.home()
+
+    start = np.array(mouse.commanded_pad_xy_mm())
+    mouse.move_mouse_mm(0.0, 5.0)
+    assert mouse.last_lateral_extra_mm == 3.0
+    moved = np.array(mouse.commanded_pad_xy_mm()) - start
+    assert np.hypot(*moved) == pytest.approx(8.0, abs=0.3)
+
+    mouse.move_mouse_mm(0.0, 4.0)  # same direction
+    assert mouse.last_lateral_extra_mm == 3.0
+    mouse.move_mouse_mm(0.0, -2.0)  # reversal
+    assert mouse.last_lateral_extra_mm == -8.0
+    mouse.move_mouse_mm(10.0, 0.0)  # forward only: no sideways extra
+    assert mouse.last_lateral_extra_mm == 0.0
+
+    mouse.go_home()  # set down flat: the next move is not a reversal
+    mouse.move_mouse_mm(0.0, 3.0)
+    assert mouse.last_lateral_extra_mm == 3.0

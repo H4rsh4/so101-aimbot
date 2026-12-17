@@ -651,6 +651,7 @@ class ControlWorker(threading.Thread):
         dist_px = math.hypot(px_dx, px_dy)
         dist_mm = math.hypot(command.dx, command.dy)
         servo_err = getattr(mouse, "last_settle_error_mm", None)
+        slide = getattr(mouse, "last_slide_mm", None)
 
         rec = self._target
         is_first = rec.moves == 0
@@ -681,6 +682,8 @@ class ControlWorker(threading.Thread):
             px_dy=px_dy,
             cmd_dx_mm=command.dx,
             cmd_dy_mm=command.dy,
+            slide_dx_mm=-slide[1] if slide is not None else None,
+            slide_dy_mm=-slide[0] if slide is not None else None,
             dist_px=dist_px,
             dist_mm=dist_mm,
             servo_err_x_mm=servo_err[0] if servo_err is not None else None,
