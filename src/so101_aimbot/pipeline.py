@@ -312,7 +312,13 @@ class Pipeline:
         if dx_px < click_within_px and dy_px < click_within_px:
             return MouseCommand(dx=0.0, dy=0.0, click=True)
 
-        # Short horizontal moves tend to undershoot, so they are boosted.
+        # A nearly vertical move can otherwise turn a few pixels of lateral
+        # error into a pan reversal. Verify both axes as usual after sliding.
+        ignore = float(cfg.get("lateral_ignore_radius_ratio", 0.0)) * perception.selected.radius_px
+        if dx_px <= ignore < dy_px:
+            command.dx = 0.0
+
+        # Apply the configured gain for short horizontal moves.
         short_move_px = float(cfg.get("short_move_px", 0.0))
         short_move_gain = float(cfg.get("short_move_gain", 1.0))
         if dx_px < short_move_px:

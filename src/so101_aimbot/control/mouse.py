@@ -72,6 +72,11 @@ class MouseController:
         lateral = dict(self.config.get("lateral_deadband_mm") or {})
         self.lateral_deadband_same_mm = float(lateral.get("same", 0.0))
         self.lateral_deadband_reverse_mm = float(lateral.get("reverse", 0.0))
+        self.lateral_extra_ratio = float(lateral.get("max_extra_ratio", math.inf))
+        self.lateral_gain = float(self.config.get("lateral_gain", 1.0))
+        self.max_slide_mm = float(self.config.get("max_slide_mm", math.inf))
+        if not (self.lateral_extra_ratio >= 0 and self.lateral_gain > 0 and self.max_slide_mm > 0):
+            raise ValueError("Invalid lateral compensation or slide limit")
         self._last_lateral_dir = 0
         # Final slide request in mouse coordinates, after compensation and clipping.
         self.last_slide_mm = (0.0, 0.0)
@@ -208,14 +213,16 @@ class MouseController:
             self._last_lateral_dir = 1 if left_mm > 0 else -1
 
     def _slide_request(self, forward_mm: float, left_mm: float) -> tuple[float, float]:
-        """Add the sideways allowance for travel lost on short moves and reversals."""
+        """Apply the lateral response and bound the resulting vector."""
         extra = 0.0
         if abs(left_mm) > self.position_tolerance_mm:
             reverse = self._last_lateral_dir * left_mm < 0
             allowance = self.lateral_deadband_reverse_mm if reverse else self.lateral_deadband_same_mm
-            extra = math.copysign(allowance, left_mm)
-        self.last_lateral_extra_mm = extra
-        return forward_mm, left_mm + extra
+            extra = math.copysign(min(allowance, self.lateral_extra_ratio * abs(left_mm)), left_mm)
+        left_mm = left_mm * self.lateral_gain + extra
+        scale = min(1.0, self.max_slide_mm / math.hypot(forward_mm, left_mm))
+        self.last_lateral_extra_mm = scale * extra
+        return scale * forward_mm, scale * left_mm
 
     def _mouse_target_xyz(self, forward_mm: float, left_mm: float) -> np.ndarray:
         """Contact-height point reached by a mouse-frame move from the current goal."""

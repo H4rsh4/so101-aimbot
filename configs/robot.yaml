@@ -22,7 +22,7 @@ lateral_deadband_mm:
   same: 3.5
   reverse: 9.0
 short_move_px: 150.0
-short_move_gain: 0.9
+short_move_gain: 1.0
 servo_p_coefficient: 72
 servo_d_coefficient: 72
 settle_poll_s: 0.01

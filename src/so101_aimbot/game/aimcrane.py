@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 import re
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 import cv2
@@ -59,6 +59,12 @@ class GameSettings:
         cfg = config if config is not None else load_config("aimcrane")
         known = {f for f in cls.__dataclass_fields__}
         return cls(**{k: v for k, v in cfg.items() if k in known})
+
+    def smooth(self) -> GameSettings:
+        """Double the physical aiming margin in both the game and the planner."""
+        if self.match_game is None:
+            raise ValueError("--smooth requires a sensitivity profile in configs/aimcrane.yaml")
+        return replace(self, sensitivity=self.sensitivity * 0.5)
 
     @property
     def deg_per_count(self) -> float:

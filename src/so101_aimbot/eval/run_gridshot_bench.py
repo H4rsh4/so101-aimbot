@@ -34,6 +34,7 @@ from pynput import keyboard
 
 from so101_aimbot.config import load_config
 from so101_aimbot.control import ArmController, MouseController
+from so101_aimbot.control.smooth import smooth_robot_config
 from so101_aimbot.eval.recorder import DEFAULT_BENCH_DIR, BenchRecorder
 from so101_aimbot.eval.report import build_report, format_console
 from so101_aimbot.eval.trial_capture import wall_clock_offset
@@ -47,7 +48,7 @@ TRACKED_PERCEPTION_KEYS = [
 ]
 TRACKED_ROBOT_KEYS = [
     "click_within_px", "short_move_px", "short_move_gain", "motion", "virtual_click",
-    "lateral_deadband_mm",
+    "lateral_deadband_mm", "lateral_gain", "lateral_ignore_radius_ratio", "max_slide_mm",
 ]
 
 
@@ -79,7 +80,14 @@ def parse_args() -> argparse.Namespace:
                              "into <run>/video/, then cut a synchronized review.")
     parser.add_argument("--no-review", action="store_true",
                         help="With --record, skip the review (run pixi run trial-review later).")
-    return parser.parse_args()
+    parser.add_argument("--smooth", action="store_true",
+                        help="AimCrane only. Halve game sensitivity, slow the trajectory and "
+                             "limit lateral corrections for this round.")
+    args = parser.parse_args()
+    if args.smooth and args.game != "aimcrane":
+        parser.error("--smooth needs --game aimcrane "
+                     "(pixi run play or trial)")
+    return args
 
 
 def wait_for_enter(prompt: str) -> None:
@@ -107,10 +115,16 @@ def main() -> None:
 
     perception_config = load_config("perception")
     robot_config = load_config("robot")
+    if args.smooth:
+        robot_config = smooth_robot_config(robot_config)
     if web:
         from so101_aimbot.game.aimcrane import GameSettings
 
         settings = GameSettings.from_config()
+        if args.smooth:
+            settings = settings.smooth()
+            print(f"Smooth trial, game sensitivity {settings.sensitivity:g}, "
+                  f"maximum slide {robot_config['max_slide_mm']:g} mm")
         args.duration = float(settings.length_s) + 10.0
     recorder = BenchRecorder()
     arm = ArmController(config=robot_config)
@@ -255,6 +269,7 @@ def main() -> None:
         "duration_s": duration_s,
         "note": args.note,
         "source": "arm+aimcrane" if web else "arm",
+        "smooth": args.smooth,
         "perception_config": {k: perception_config.get(k) for k in TRACKED_PERCEPTION_KEYS},
         "robot_config": {k: robot_config.get(k) for k in TRACKED_ROBOT_KEYS},
         "clock": {"t0_unix_s": t0_unix_s},
