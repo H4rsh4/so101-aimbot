@@ -11,7 +11,8 @@ CPI, starts the round and saves the official result in ``game.json``.
 
 ``--record`` (``pixi run trial``) also records the game screen and the
 cameras in ``configs/recording.yaml`` into ``<run_id>/video/`` from Enter to
-the results page. Every run's ``meta.json`` stores the
+the results page, then cuts a synchronized review
+(:mod:`so101_aimbot.eval.trial_review`). Every run's ``meta.json`` stores the
 wall clock of the logs' ``t_s = 0`` (``clock.t0_unix_s``).
 """
 
@@ -75,7 +76,9 @@ def parse_args() -> argparse.Namespace:
                         help="The same for forward/back (cursor y) slides (default: --mouse-cpi).")
     parser.add_argument("--record", action="store_true",
                         help="Record the game screen and the cameras in configs/recording.yaml "
-                             "into <run>/video/.")
+                             "into <run>/video/, then cut a synchronized review.")
+    parser.add_argument("--no-review", action="store_true",
+                        help="With --record, skip the review (run pixi run trial-review later).")
     return parser.parse_args()
 
 
@@ -289,6 +292,16 @@ def main() -> None:
     for path in paths:
         print(f"Wrote {path}")
     print(f"Updated {run_dir.parent / 'runs_summary.csv'}")
+
+    if capture is not None and not args.no_review:
+        from so101_aimbot.eval.trial_review import build_review
+
+        print()
+        try:
+            index = build_review(run_dir)
+            print(f"Video review: {index}")
+        except Exception as exc:  # the run and its videos are saved either way
+            print(f"Review failed ({exc}); retry with: pixi run trial-review {run_dir}")
 
 
 if __name__ == "__main__":
