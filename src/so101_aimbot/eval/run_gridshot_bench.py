@@ -95,6 +95,11 @@ def parse_args() -> argparse.Namespace:
                              "count_feedback.verify_radius_ratio=0.7.")
     parser.add_argument("--perception", action="append", default=[], metavar="KEY=VALUE",
                         help="Override configs/perception.yaml for this round.")
+    parser.add_argument("--response-net", default=None,
+                        help="Travel net file for this round instead of response_model.net.")
+    parser.add_argument("--no-net", action="store_true",
+                        help="Choose slides with the response model's lines, not its net "
+                             "(response_model.net in configs/robot.yaml).")
     counts = parser.add_mutually_exclusive_group()
     counts.add_argument("--counts", action="store_true",
                         help="Also steer each slide on the arm mouse's own counts with a creep "
@@ -144,6 +149,11 @@ def main() -> None:
         print(f"Overrides: {', '.join(args.robot + args.perception)}")
     if args.smooth:
         robot_config = smooth_robot_config(robot_config)
+    if args.response_net and robot_config.get("response_model"):
+        robot_config = {**robot_config,
+                        "response_model": {**robot_config["response_model"], "net": args.response_net}}
+    if args.no_net and robot_config.get("response_model"):
+        robot_config = {**robot_config, "response_model": {**robot_config["response_model"], "net": None}}
     if args.no_counts:
         robot_config = {**robot_config, "count_feedback": None}
     elif args.counts:
@@ -332,6 +342,10 @@ def main() -> None:
         meta["slack_learned"] = {"width_mm": mouse.slack_width_mm, "gain": mouse.slack_gain,
                                  "relax_mm": mouse.slack.relax_mm}
         print(f"Slack model ended at width {mouse.slack_width_mm:.2f} mm, gain {mouse.slack_gain:.3f}")
+    response = getattr(mouse, "response", None)
+    if response is not None and hasattr(response, "fallbacks"):
+        meta["response_net"] = {"solved": response.solved, "fallbacks": response.fallbacks}
+        print(f"Travel net chose {response.solved} slides, lines {response.fallbacks}")
     if getattr(mouse, "count_device", ""):
         meta["count_feedback_learned"] = {"scale_x": mouse.count_scale_x, "lag_s": mouse.creep_lag_s,
                                           "stop_lag_s": mouse.stop_lag_s}

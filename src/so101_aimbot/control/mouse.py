@@ -11,6 +11,7 @@ import numpy as np
 from so101_aimbot.config import load_config
 from so101_aimbot.control.arm import ArmController
 from so101_aimbot.control.response import DirectionalResponse, class_key
+from so101_aimbot.control.response_net import NetResponse
 from so101_aimbot.control.slack import PlayAxis
 from so101_aimbot.planning.kinematics import So101Kinematics
 from so101_aimbot.planning.pad_geometry import (
@@ -111,10 +112,12 @@ class MouseController:
         # Direction-aware response model (control/response.py): when enabled it
         # chooses each axis's slide instead of the slack models, and learns
         # from the counts after every slide.
+        # With ``net`` set, a small net that also sees the previous slide
+        # chooses them (control/response_net.py) and the lines are its fallback.
         response = dict(self.config.get("response_model") or {})
-        self.response: DirectionalResponse | None = None
+        self.response: DirectionalResponse | NetResponse | None = None
         if response.get("enabled", False):
-            self.response = DirectionalResponse(response)
+            self.response = NetResponse(response) if response.get("net") else DirectionalResponse(response)
         self._last_dir = {"fwd": 0, "left": 0}
         self._kind = "first"
         self._planned_slide = (0.0, 0.0)
@@ -547,6 +550,8 @@ class MouseController:
             counted = {"fwd": slid[0], "left": slid[1]}
             for name, key, d, sent_along in self._response_plan:
                 self.response.update(key, sent_along, d * counted[name])
+            if isinstance(self.response, NetResponse):
+                self.response.observe(self.last_slide_mm, slid)
         if self.count_adapt_rate is not None:
             for axis in (self.slack, self.forward_slack):
                 if axis is not None and axis.adapt_rate > 0:
@@ -786,7 +791,10 @@ class MouseController:
                 continue
             d = 1 if want > 0 else -1
             items.append((name, class_key(self._kind, name, d, self._last_dir[name] != d), d, abs(want)))
-        sents = {name: self.response.command(key, w) for name, key, _, w in items}
+        if isinstance(self.response, NetResponse) and items:
+            sents = self.response.command_axes(items, dict(out))
+        else:
+            sents = {name: self.response.command(key, w) for name, key, _, w in items}
         for name, key, d, _ in items:
             self._response_plan.append((name, key, d, sents[name]))
             self.last_response[name] = key
@@ -861,6 +869,8 @@ class MouseController:
             if axis is not None:
                 axis.reset()
         self._last_dir = {"fwd": 0, "left": 0}
+        if isinstance(self.response, NetResponse):
+            self.response.reset_history()
 
     def click(self, *, on_pressed: Callable[[], None] | None = None) -> None:
         if self.virtual_click:
