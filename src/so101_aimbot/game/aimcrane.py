@@ -53,6 +53,9 @@ class GameSettings:
     # None plays with the page's defaults (CS2 at 1.5).
     match_game: str | None = "Call of Duty (MW / Warzone)"
     sensitivity: float = 5.0
+    # Canvas width in physical screen pixels (16:9). None fills most of the
+    # maximized window: 92% of its width or 82% of its height, whichever is less.
+    canvas_width: int | None = None
 
     @classmethod
     def from_config(cls, config: dict[str, Any] | None = None) -> GameSettings:
@@ -192,11 +195,57 @@ class AimCraneSession:
 
         page.evaluate(f"document.title = '{TITLE}'")
         time.sleep(0.3)
-        if not vm.bring_window_to_front(TITLE):
+        # The title change and the focus switch can both lag (one open in four
+        # failed on 2026-12-18), so try a few times.
+        for _ in range(5):
+            if vm.bring_window_to_front(TITLE):
+                break
+            time.sleep(0.4)
+        else:
             raise RuntimeError("Could not bring the game window to the front")
         time.sleep(0.5)
+        self._expand_canvas()
         self.canvas = self._find_canvas()
         return self.canvas
+
+    def _expand_canvas(self) -> None:
+        """Size the game field (16:9): ``settings.canvas_width`` physical pixels, or by
+        default widen it to fill most of the maximized viewport.
+
+        The canvas fills its parent, a 16:9 box that clips (overflow hidden),
+        and the game renders at that box's size on resize. So the box is sized,
+        not the canvas: a canvas stretched past its box renders blurred and is
+        cut off (on a 1080p screen the card's padding made it so, and the
+        canvas could not be found).
+        """
+        canvas = self.page.locator("canvas").first
+        canvas.evaluate(
+            """(c, physicalW) => {
+                const box = c.parentElement;
+                const view = document.documentElement;
+                const fixed = physicalW !== null;
+                let targetW = fixed
+                    ? Math.round(physicalW / window.devicePixelRatio)
+                    : Math.floor(Math.min(view.clientWidth * 0.92,
+                                          view.clientHeight * 0.82 * 16 / 9));
+                // The whole field must be on screen to be captured.
+                targetW = Math.min(targetW, view.clientWidth - 4,
+                                   Math.floor((view.clientHeight - 4) * 16 / 9));
+                if (!fixed && targetW <= box.getBoundingClientRect().width) return;
+                for (let el = box.parentElement; el && el !== document.body; el = el.parentElement) {
+                    if (Number.isFinite(parseFloat(getComputedStyle(el).maxWidth))) {
+                        el.style.maxWidth = 'none';
+                    }
+                }
+                box.style.width = targetW + 'px';
+                box.style.maxWidth = 'none';
+                box.style.marginLeft = 'auto';
+                box.style.marginRight = 'auto';
+                window.dispatchEvent(new Event('resize'));
+            }""",
+            self.settings.canvas_width,
+        )
+        time.sleep(0.3)
 
     def _find_canvas(self) -> Canvas:
         """Outline the canvas in green for a moment and find it on screen."""

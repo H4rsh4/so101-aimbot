@@ -84,6 +84,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--sensitivity", type=float, default=None,
                         help="AimCrane only. Game sensitivity for this round instead of "
                              "configs/aimcrane.yaml (the planner scales follow it).")
+    parser.add_argument("--canvas-width", type=int, default=None,
+                        help="AimCrane only. Game canvas width in physical pixels (16:9) instead "
+                             "of canvas_width in configs/aimcrane.yaml; capped to fit the window.")
     parser.add_argument("--yes", action="store_true",
                         help="Start without waiting for Enter (the arm homes and the game "
                              "opens straight away).")
@@ -102,8 +105,8 @@ def parse_args() -> argparse.Namespace:
                         help="AimCrane only. Halve game sensitivity, slow the trajectory and "
                              "limit lateral corrections for this round.")
     args = parser.parse_args()
-    if (args.smooth or args.sensitivity) and args.game != "aimcrane":
-        parser.error("--smooth and --sensitivity need --game aimcrane "
+    if (args.smooth or args.sensitivity or args.canvas_width) and args.game != "aimcrane":
+        parser.error("--smooth, --sensitivity and --canvas-width need --game aimcrane "
                      "(pixi run play or trial)")
     return args
 
@@ -157,6 +160,8 @@ def main() -> None:
         if args.sensitivity:
             settings = replace(settings, sensitivity=float(args.sensitivity))
             print(f"Game sensitivity {settings.sensitivity:g} for this round")
+        if args.canvas_width:
+            settings = replace(settings, canvas_width=int(args.canvas_width))
         args.duration = float(settings.length_s) + 10.0
     recorder = BenchRecorder()
     arm = ArmController(config=robot_config)

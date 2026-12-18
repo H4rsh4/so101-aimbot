@@ -21,7 +21,7 @@ import json
 import os
 import threading
 import time
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -88,6 +88,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                              "(configs/aimcrane.yaml) and play one round with OS mouse input.")
     parser.add_argument("--mouse-cpi", type=float, default=800.0,
                         help="Counts per inch of the simulated mouse in --game aimcrane (default 800).")
+    parser.add_argument("--canvas-width", type=int, default=None,
+                        help="Game canvas width in physical pixels for --game aimcrane "
+                             "(default: canvas_width in configs/aimcrane.yaml).")
     sim = parser.add_argument_group("simulator (see so101_aimbot/sim/world.py)")
     for f in fields(SimConfig):
         flag = "--" + f.name.replace("_", "-")
@@ -331,6 +334,10 @@ def main(argv: list[str] | None = None) -> None:
         video=args.video,
         view_fps=args.view_fps,
         game=args.game,
+        game_settings=(
+            replace(GameSettings.from_config(), canvas_width=args.canvas_width)
+            if web and args.canvas_width else None
+        ),
         mouse_cpi=args.mouse_cpi,
     )
     print()

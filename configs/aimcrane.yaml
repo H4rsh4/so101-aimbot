@@ -11,3 +11,10 @@ target_size: Medium        # Small, Medium or Large
 # runs. Set match_game to null for the page defaults (CS2 at 1.5, 106 deg).
 match_game: Call of Duty (MW / Warzone)
 sensitivity: 4
+# Game canvas width in physical pixels (16:9). null fills most of the maximized
+# window (92% of its width or 82% of its height). Capped to fit the window:
+# on the 1920x1080 Dell that is 1672x940. On the arm (2026-12-18, sens 4) 1672
+# and 1280 scored the same (3,900 / 4,300 / 3,600 against 4,100 / 3,900 /
+# 4,100); 1672 keeps rounds closest to the old 1820x1023 screen. A fixed width
+# gives the same pixels on any monitor large enough.
+canvas_width: 1672
