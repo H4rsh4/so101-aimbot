@@ -30,3 +30,4 @@ outputs/sim/
 # Trial videos (pixi run trial / trial-check): large, kept local
 outputs/bench/*/video/
 outputs/trial_check/
+outputs/lateral_probe/

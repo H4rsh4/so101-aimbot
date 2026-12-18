@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SO101 Lateral Measurement</title>
+<style>
+body{margin:0;color:#eef3f9;background:#07111a;font:18px/1.5 system-ui;text-align:center;display:grid;place-content:center;min-height:100vh}
+h1{font-size:clamp(22px,3vw,42px);margin:0}
+canvas{background:#101f2a;width:min(90vw,110vh);margin:24px 0}
+p{max-width:80vw;margin:8px auto}strong{color:#86ead8}
+</style>
+</head>
+<body>
+<h1>SO-101 · Lateral measurement</h1>
+<p id="status">Check that the arm’s path is clear. Press Enter to home and run 24 slides within ±20 mm.</p>
+<canvas width="1440" height="810" aria-label="Fixed target for measuring mouse travel"></canvas>
+<p><strong>Escape stops the test.</strong> Leave all mice and touchpads untouched.</p>
+<script>
+const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d')
+const label=document.querySelector('#status')
+const probe={state:'waiting',samples:[],x:0,y:0,active:false}
+window.probe=probe
+function draw(){
+  const f=720/Math.tan(40*Math.PI/180)
+  const yaw=probe.x*.0165*Math.PI/180, pitch=probe.y*.0165*Math.PI/180
+  ctx.clearRect(0,0,1440,810)
+  ctx.fillStyle='#283843'
+  for(let x=20;x<1440;x+=50)ctx.fillRect(x,0,1,810)
+  ctx.beginPath()
+  ctx.arc(720-f*Math.tan(yaw),405-f*Math.tan(pitch)/Math.cos(yaw),25,0,2*Math.PI)
+  ctx.fillStyle='#a276ff'
+  ctx.fill()
+  ctx.fillStyle='#f5f7fa'
+  ctx.fillRect(719,392,2,26)
+  ctx.fillRect(707,404,26,2)
+}
+draw()
+function stop(){
+  probe.state='stopped'
+  probe.active=false
+  label.textContent='Stopped. Keep clear until the arm disconnects.'
+}
+document.addEventListener('keydown',async e=>{
+  if(e.key==='Escape')stop()
+  if(e.key!=='Enter'||e.repeat||probe.state!=='waiting')return
+  probe.state='locking'
+  try{
+    await canvas.requestPointerLock({unadjustedMovement:true})
+  }catch{stop()}
+})
+document.addEventListener('pointerlockerror',stop)
+document.addEventListener('pointerlockchange',()=>{
+  if(document.pointerLockElement!==canvas||probe.state!=='locking'){stop();return}
+  probe.state='locked'
+  label.textContent='Preparing camera and arm. Stay clear.'
+})
+window.addEventListener('blur',()=>{if(probe.state==='locked')stop()})
+document.addEventListener('mousemove',e=>{
+  if(!probe.active||probe.state!=='locked')return
+  probe.x+=e.movementX
+  probe.y+=e.movementY
+  probe.samples.push([performance.now(),e.movementX,e.movementY])
+  draw()
+})
+</script>
+</body>
+</html>

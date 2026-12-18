@@ -129,7 +129,14 @@ class ArmController:
             position_d_coefficient=int(self._cfg.get("servo_d_coefficient", 32)),
         )
         self._robot = SO101Follower(config)
-        self._robot.connect(calibrate=calibrate)
+        try:
+            self._robot.connect(calibrate=calibrate)
+        except BaseException:
+            # A configuration error can leave the serial bus open before
+            # _connected becomes true. Run the driver's torque-off cleanup.
+            if self._robot.is_connected:
+                self._robot.disconnect()
+            raise
         self._connected = True
         self._reset_pid()
         self._arm_deg = self.read_arm()
