@@ -162,3 +162,22 @@ def test_relaxation_is_learned_from_short_continuing_slides() -> None:
         mouse.move_mouse_mm(0, want)
         mouse.observe_lateral(plant(mouse.last_slide_mm[1]))
     assert mouse.slack.relax_mm == pytest.approx(0.7, abs=0.15)
+
+
+def test_short_slides_use_the_faster_limits() -> None:
+    def samples(scale: float) -> int:
+        cfg = {**load_config("robot"), "lateral_slack": None, "forward_slack": None}
+        cfg["motion"] = {**cfg["motion"], "short_deg": 2.0, "short_jerk_scale": scale, "short_accel_scale": scale}
+        arm = RecordingArm(cfg)
+        mouse = MouseController(arm, config=cfg)
+        mouse.connect()
+        arm.clear()
+        mouse.move_mouse_mm(0, 3.0)  # ~0.6 degrees of pan
+        short = len(arm.trajectories[0])
+        arm.clear()
+        mouse.move_mouse_mm(0, 20.0)  # ~4 degrees: the normal limits
+        return short, len(arm.trajectories[0])
+
+    base_short, base_long = samples(1.0)
+    fast_short, fast_long = samples(4.0)
+    assert fast_short < 0.75 * base_short and fast_long == base_long

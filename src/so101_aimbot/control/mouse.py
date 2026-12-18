@@ -59,6 +59,17 @@ class MouseController:
         motion = dict(self.config.get("motion", {}))
         self.dt_s = float(motion.get("dt_s", 0.01))
         self.limits = JointLimits.from_config(motion)
+        # Short slides (largest joint change under short_deg) may use higher
+        # jerk and acceleration: their time is set almost only by the jerk
+        # limit (time ~ jerk^-1/3), and corrections are mostly short.
+        self.short_deg = float(motion.get("short_deg", 0.0))
+        jerk_scale = float(motion.get("short_jerk_scale", 1.0))
+        accel_scale = float(motion.get("short_accel_scale", 1.0))
+        self.limits_short = JointLimits(
+            list(self.limits.velocity_deg_s),
+            [a * accel_scale for a in self.limits.acceleration_deg_s2],
+            [j * jerk_scale for j in self.limits.jerk_deg_s3],
+        )
         self.synchronization = str(motion.get("synchronization", "phase"))
         # Seconds spent streaming trajectories and waiting to settle during
         # the most recent move_polar / move_xy_mm call.
@@ -128,6 +139,12 @@ class MouseController:
         # With count feedback a move is settled once the mouse goes quiet.
         self.counts_quiet_s = float(feedback.get("quiet_s", 0.02))
         self.counts_quiet_max_s = float(feedback.get("quiet_max_s", 0.15))
+        # settle: "counts" ends a slide once at least settle_min_s has passed
+        # and the mouse is quiet, instead of waiting for the joints to stop
+        # ringing (~40-100 ms after long slides). Decisions use the counts,
+        # so what matters is that the mouse has stopped.
+        self.count_settle = str(feedback.get("settle", "joints"))
+        self.count_settle_min_s = float(feedback.get("settle_min_s", 0.03))
         self.creep_max_mm = float(feedback.get("max_creep_mm", 12.0))
         # How long the mouse keeps going after the commands stop, as a time at
         # the speed it had: during a creep, and when a full-speed slide is
@@ -308,7 +325,13 @@ class MouseController:
         start_xyz = self.commanded_xyz_mm()
         c0 = self.counter.read() if self.counter is not None else None
         should_stop = self._stop_when_counted(c0, requested) if use_counts and self.early_stop else None
-        stopped = self._move_to(target, initial_deg=initial, should_stop=should_stop)
+        # A creep needs the slide settled on the joints (the counts go quiet
+        # while the slack is still being taken up); without it the counts
+        # may settle the slide (count_feedback.settle).
+        settle_on_counts = (self.counter is not None and not self.count_creep
+                            and self.count_settle == "counts")
+        stopped = self._move_to(target, initial_deg=initial, should_stop=should_stop,
+                                settle_on_counts=settle_on_counts)
         if stopped:
             forward_mm, left_mm = self._mouse_delta_mm(start_xyz, self.commanded_xyz_mm())
         self.last_slide_mm = forward_mm, left_mm
@@ -688,6 +711,7 @@ class MouseController:
         relative_to_home: bool = False,
         initial_deg: Sequence[float] | None = None,
         should_stop: Callable[[], bool] | None = None,
+        settle_on_counts: bool = False,
     ) -> bool:
         """Stream a trajectory to a pad point and settle. True if ``should_stop`` ended it early."""
         target = np.asarray(xyz_mm, dtype=float).reshape(3)
@@ -706,22 +730,28 @@ class MouseController:
         def command(active_deg: list[float]) -> None:
             self.arm.move_arm([*active_deg, self.wrist_roll_deg])
 
+        largest = max(abs(float(b) - float(a)) for a, b in zip(current_arm[:4], target_active))
+        limits = self.limits_short if largest < self.short_deg else self.limits
         started = time.perf_counter()
         stopped = run_joint_trajectory(
             dt_s=self.dt_s,
             current_deg=current_arm[:4],
             target_deg=target_active,
-            limits=self.limits,
+            limits=limits,
             on_sample=command,
             realtime=not self.arm.dry_run,
             synchronization=self.synchronization,
             should_stop=should_stop,
         )
         streamed = time.perf_counter()
-        self.arm.wait_until_settled()
+        if settle_on_counts and not self.arm.dry_run:
+            time.sleep(max(0.0, streamed + self.count_settle_min_s - time.perf_counter()))
+            self.wait_counts_quiet()
+        else:
+            self.arm.wait_until_settled()
         self.last_traj_s += streamed - started
         self.last_settle_s += time.perf_counter() - streamed
-        measured = getattr(self.arm, "last_settled_arm", None)
+        measured = getattr(self.arm, "last_settled_arm", None) if not settle_on_counts else None
         if measured is not None:
             error = (
                 self.kinematics.forward(measured[:4]).position_mm

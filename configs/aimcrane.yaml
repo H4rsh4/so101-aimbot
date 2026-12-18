@@ -10,4 +10,4 @@ target_size: Medium        # Small, Medium or Large
 # Call of Duty at 5 is 0.033 deg per count with an 80 deg FOV, as in the team's
 # runs. Set match_game to null for the page defaults (CS2 at 1.5, 106 deg).
 match_game: Call of Duty (MW / Warzone)
-sensitivity: 5
+sensitivity: 4

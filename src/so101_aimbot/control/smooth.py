@@ -11,6 +11,7 @@ def smooth_robot_config(robot: dict[str, Any]) -> dict[str, Any]:
         ("max_velocity_deg_s", "max_acceleration_deg_s2", "max_jerk_deg_s3"), start=1
     ):
         motion[key] = [v * rate**order for v in motion[key]]
+    motion["short_deg"] = 0.0  # no faster short slides in this profile
     return {
         **robot,
         "motion": motion,

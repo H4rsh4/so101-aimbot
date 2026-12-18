@@ -65,8 +65,20 @@ count_feedback:
   # rounds before had none.
   verify_max_mm: 25.0
   verify_latency_s: 0.04
+  # settle: counts settles counted slides on the mouse (quiet after
+  # settle_min_s) instead of the joints. Off: in 20261218_014451 it took
+  # 62-68 ms after corrections against 25-47 ms on the joints, saved time
+  # only after 25+ mm slides, and that round had 2 misses.
+  settle: joints
+  settle_min_s: 0.03
   device: VID_1038&PID_183A
   counts_per_inch: 800
+  # Game mm per counted mm sideways, as the screen measured it in 011043 and
+  # 011601 (1.014, 1.010). Fixed: learning it from the occasional screen check
+  # in count-checked rounds drifted to 0.977 and 1.048 (020031, 020116), and
+  # the 1.048 round had 6 misses.
+  scale_x: 1.012
+  scale_rate: 0.0
   creep_mm_s: 150.0
   creep_min_mm_s: 30.0
   creep_tau_s: 0.05
@@ -108,7 +120,9 @@ servo_p_coefficient: 72
 servo_d_coefficient: 72
 settle_poll_s: 0.01
 settle_stable_reads: 2
-settle_vel_tol_deg: 0.15
+# 0.3 (was 0.15): same median settle after short slides (25 ms) but no long
+# tail (p90 25 vs 106 ms); the mouse is checked for stillness before clicks.
+settle_vel_tol_deg: 0.3
 motion:
   dt_s: 0.01
   # "phase" keeps the joints in step so the mouse stays on the pad plane
@@ -129,6 +143,14 @@ motion:
   - 20000.0
   - 25000.0
   - 25000.0
+  # Slides whose largest joint change is under short_deg (mostly corrections)
+  # use jerk x short_jerk_scale and acceleration x short_accel_scale.
+  # Arm sweep 2026-12-18 (1-4 mm slides): motion+settle 165 ms at x1, 142 at
+  # jerk x2 / accel x1.5, 140 at x4 / x2 and 136 at x8 / x3; past x2 the joints
+  # ring longer and landing error grows (0.31, 0.33, 0.36, 0.37 of the ask).
+  short_deg: 2.0
+  short_jerk_scale: 2.0
+  short_accel_scale: 1.5
 virtual_click: false
 gripper:
   open: 3.0
