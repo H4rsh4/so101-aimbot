@@ -17,6 +17,10 @@ def smooth_robot_config(robot: dict[str, Any]) -> dict[str, Any]:
         "short_move_gain": 1.0,
         "lateral_ignore_radius_ratio": 0.5,
         # Small residuals should never trigger a full reversal allowance.
+        # This profile keeps the older direction rule instead of the slack
+        # models.
+        "lateral_slack": None,
+        "forward_slack": None,
         "lateral_deadband_mm": {"same": 1.0, "reverse": 6.0, "max_extra_ratio": 0.5},
         "lateral_gain": 0.85,
         # Lower game sensitivity increases travel. Keep each individual slide

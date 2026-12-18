@@ -49,6 +49,7 @@ TRACKED_PERCEPTION_KEYS = [
 TRACKED_ROBOT_KEYS = [
     "click_within_px", "short_move_px", "short_move_gain", "motion", "virtual_click",
     "lateral_deadband_mm", "lateral_gain", "lateral_ignore_radius_ratio", "max_slide_mm",
+    "lateral_slack", "forward_slack",
 ]
 
 
@@ -274,6 +275,11 @@ def main() -> None:
         "robot_config": {k: robot_config.get(k) for k in TRACKED_ROBOT_KEYS},
         "clock": {"t0_unix_s": t0_unix_s},
     }
+    if getattr(mouse, "slack_enabled", False):
+        # Where the slack model's learning ended: a starting point for robot.yaml.
+        meta["slack_learned"] = {"width_mm": mouse.slack_width_mm, "gain": mouse.slack_gain,
+                                 "relax_mm": mouse.slack.relax_mm}
+        print(f"Slack model ended at width {mouse.slack_width_mm:.2f} mm, gain {mouse.slack_gain:.3f}")
     if capture is not None:
         meta["video"] = {
             name: {k: info.get(k) for k in ("device", "frames", "fps", "max_gap_ms")}

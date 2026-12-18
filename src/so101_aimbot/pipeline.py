@@ -34,6 +34,7 @@ from so101_aimbot.perception.detect import (
 )
 from so101_aimbot.perception.preprocess import find_game_corners, warp_game_region
 from so101_aimbot.perception.select import select_nearest_target
+from so101_aimbot.planning.calibrate import pixel_delta_to_mouse_mm
 from so101_aimbot.planning.trajectory import plan_mouse_command
 from so101_aimbot.async_log import AsyncLogger
 from so101_aimbot.eval.events import BenchEventCallback
@@ -504,6 +505,9 @@ class ControlWorker(threading.Thread):
         self._just_clicked = False
         self._target_count = 0
         self._respawn_expect = 0
+        # (target index, sideways mm still needed) when the last slide began,
+        # so the next frame of the same target shows how far it really went.
+        self._observe_from: tuple[int, float] | None = None
         self.stats = RunStats()
         self._target = _TargetTimer()
 
@@ -636,11 +640,16 @@ class ControlWorker(threading.Thread):
         snap: Snapshot,
         *,
         label: str,
+        observe: bool = True,
     ) -> None:
         cursor = perception.cursor
         target = perception.selected
         assert cursor is not None and target is not None
         latency_s = time.perf_counter() - snap.captured_at
+        if observe:
+            self._observe(perception)
+        else:
+            self._observe_from = None
         move_started = time.perf_counter()
         self.pipeline.execute(MouseCommand(dx=command.dx, dy=command.dy))
         move_s = time.perf_counter() - move_started
@@ -658,6 +667,8 @@ class ControlWorker(threading.Thread):
         dist_mm = math.hypot(command.dx, command.dy)
         servo_err = getattr(mouse, "last_settle_error_mm", None)
         slide = getattr(mouse, "last_slide_mm", None)
+        slack = getattr(mouse, "last_slack", None)
+        self._observe_from = (self._target.index, _sideways_mm(perception)) if observe else None
 
         rec = self._target
         is_first = rec.moves == 0
@@ -699,6 +710,12 @@ class ControlWorker(threading.Thread):
             motion_ms=1e3 * motion_s,
             settle_ms=1e3 * settle_s,
             rehomed=rehomed,
+            # Slack model before this slide, and the sideways travel it
+            # predicted, in cmd_dx_mm's screen-right sign.
+            slack_u=slack["u"] if slack else None,
+            slack_width_mm=slack["width_mm"] if slack else None,
+            slack_gain=slack["gain"] if slack else None,
+            predicted_dx_mm=-slack["predicted_left_mm"] if slack else None,
         )
         self.pipeline.log(
             f"{label} "
@@ -712,6 +729,28 @@ class ControlWorker(threading.Thread):
             self.stats.latency_s += latency_s
             self.stats.traj_s += mouse.last_traj_s
             self.stats.settle_s += mouse.last_settle_s
+
+    def _observe(self, perception: PerceptionResult) -> None:
+        """Tell the mouse controller how far its last slide moved the view sideways.
+
+        Only a frame of the same target counts: the change in the sideways
+        millimetres still needed is the travel the slide achieved.
+        """
+        pending, self._observe_from = self._observe_from, None
+        mouse = self.pipeline.mouse
+        observe = getattr(mouse, "observe_lateral", None)
+        if pending is None or observe is None or not self.pipeline.actuate:
+            return
+        index, before = pending
+        after = _sideways_mm(perception)
+        if index != self._target.index or before is None or after is None:
+            return
+        update = observe(-(before - after))  # screen right is mouse left negative
+        if update:
+            self.pipeline.log(
+                f"  slack {update['width_mm']:.2f} mm, gain {update['gain']:.3f} "
+                f"(saw {-update['observed_left_mm']:+.2f}, expected {-update['predicted_left_mm']:+.2f} mm)"
+            )
 
     def _plan(self, perception: PerceptionResult) -> MouseCommand | None:
         started = time.perf_counter()
@@ -748,6 +787,8 @@ class ControlWorker(threading.Thread):
         accounted = rec.wait_s + rec.plan_s + rec.motion_s + rec.settle_s + rec.click_s
         final = snap.perception or self.pipeline.shared.detection_for(snap.seq)
         final_dx = final_dy = None
+        if final is not None:
+            self._observe(final)
         if final is not None and final.cursor is not None and final.selected is not None:
             final_dx = final.selected.x - final.cursor.x
             final_dy = final.selected.y - final.cursor.y
@@ -811,6 +852,17 @@ class _TargetTimer:
     first_residual_px: float = -1.0
     target_radius_px: float = 0.0
     reaction_s: float = 0.0
+
+
+def _sideways_mm(perception: PerceptionResult) -> float | None:
+    """Screen-right mouse millimetres from the crosshair to the selected target."""
+    if perception.cursor is None or perception.selected is None:
+        return None
+    dx_mm, _ = pixel_delta_to_mouse_mm(
+        perception.selected.x - perception.cursor.x,
+        perception.selected.y - perception.cursor.y,
+    )
+    return dx_mm
 
 
 def _offsets_agree(

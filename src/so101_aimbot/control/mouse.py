@@ -10,6 +10,7 @@ import numpy as np
 
 from so101_aimbot.config import load_config
 from so101_aimbot.control.arm import ArmController
+from so101_aimbot.control.slack import PlayAxis
 from so101_aimbot.planning.kinematics import So101Kinematics
 from so101_aimbot.planning.pad_geometry import (
     polar_to_xy_mm,
@@ -78,6 +79,18 @@ class MouseController:
         if not (self.lateral_extra_ratio >= 0 and self.lateral_gain > 0 and self.max_slide_mm > 0):
             raise ValueError("Invalid lateral compensation or slide limit")
         self._last_lateral_dir = 0
+        # Lost motion on each axis, as play operators (control/slack.py):
+        # sideways is the pan joint, forward the lift and elbow.
+        lateral_slack = dict(self.config.get("lateral_slack") or {})
+        self.slack: PlayAxis | None = PlayAxis(lateral_slack, "lateral_slack") if lateral_slack else None
+        if self.slack is not None and (
+            self.lateral_deadband_same_mm or self.lateral_deadband_reverse_mm or self.lateral_gain != 1.0
+        ):
+            raise ValueError("Use lateral_slack or lateral_deadband_mm/lateral_gain, not both")
+        forward_slack = dict(self.config.get("forward_slack") or {})
+        self.forward_slack: PlayAxis | None = (
+            PlayAxis(forward_slack, "forward_slack") if forward_slack else None
+        )
         # Final slide request in mouse coordinates, after compensation and clipping.
         self.last_slide_mm = (0.0, 0.0)
         # Sideways travel added to the most recent move_mouse_mm (signed, mm).
@@ -178,6 +191,9 @@ class MouseController:
         self.last_lateral_extra_mm = 0.0
         self.last_slide_mm = (0.0, 0.0)
         self.last_settle_error_mm = None
+        for axis in (self.slack, self.forward_slack):
+            if axis is not None:
+                axis.last = None
         if math.hypot(forward_mm, left_mm) <= self.position_tolerance_mm:
             return
 
@@ -209,17 +225,85 @@ class MouseController:
         initial[0] += math.degrees(turn_rad) * self.kinematics.pan_axis_sign
         self._move_to(target, initial_deg=initial)
         self.last_slide_mm = forward_mm, left_mm
+        if self.slack is not None:
+            self.slack.advance(left_mm)
+        if self.forward_slack is not None:
+            self.forward_slack.advance(forward_mm)
         if abs(requested[1]) > self.position_tolerance_mm:
             self._last_lateral_dir = 1 if left_mm > 0 else -1
+
+    # ----------------------------------------------- sideways slack (compatibility)
+
+    @property
+    def slack_enabled(self) -> bool:
+        return self.slack is not None
+
+    @property
+    def slack_width_mm(self) -> float:
+        return self.slack.width_mm if self.slack is not None else 0.0
+
+    @slack_width_mm.setter
+    def slack_width_mm(self, value: float) -> None:
+        self.slack.width_mm = float(value)
+
+    @property
+    def slack_gain(self) -> float:
+        return self.slack.gain if self.slack is not None else 1.0
+
+    @slack_gain.setter
+    def slack_gain(self, value: float) -> None:
+        self.slack.gain = float(value)
+
+    @property
+    def slack_adapt_rate(self) -> float:
+        return self.slack.adapt_rate if self.slack is not None else 0.0
+
+    @slack_adapt_rate.setter
+    def slack_adapt_rate(self, value: float) -> None:
+        self.slack.adapt_rate = float(value)
+
+    @property
+    def _slack_u(self) -> float:
+        return self.slack.u if self.slack is not None else 0.0
+
+    @_slack_u.setter
+    def _slack_u(self, value: float) -> None:
+        self.slack.u = float(value)
+
+    @property
+    def last_slack(self) -> dict[str, float] | None:
+        """Sideways slack before the most recent slide and its predicted travel (left, mm)."""
+        if self.slack is None or self.slack.last is None:
+            return None
+        return {**self.slack.last, "predicted_left_mm": self.slack.last["predicted_mm"]}
+
+    def _advance_slack(self, x_mm: float) -> None:
+        self.slack.advance(x_mm)
+
+    def observe_lateral(self, achieved_left_mm: float) -> dict[str, float] | None:
+        """Learn the sideways slack from measured travel (the screen, without count feedback)."""
+        if self.slack is None:
+            return None
+        update = self.slack.observe(achieved_left_mm)
+        if update is None:
+            return None
+        return {**update, "observed_left_mm": update["observed_mm"], "predicted_left_mm": update["predicted_mm"]}
 
     def _slide_request(self, forward_mm: float, left_mm: float) -> tuple[float, float]:
         """Apply the lateral response and bound the resulting vector."""
         extra = 0.0
-        if abs(left_mm) > self.position_tolerance_mm:
-            reverse = self._last_lateral_dir * left_mm < 0
-            allowance = self.lateral_deadband_reverse_mm if reverse else self.lateral_deadband_same_mm
-            extra = math.copysign(min(allowance, self.lateral_extra_ratio * abs(left_mm)), left_mm)
-        left_mm = left_mm * self.lateral_gain + extra
+        if self.slack is not None:
+            sent = self.slack.command(left_mm, self.position_tolerance_mm)
+            extra = sent - left_mm
+            left_mm = sent
+        else:
+            if abs(left_mm) > self.position_tolerance_mm:
+                reverse = self._last_lateral_dir * left_mm < 0
+                allowance = self.lateral_deadband_reverse_mm if reverse else self.lateral_deadband_same_mm
+                extra = math.copysign(min(allowance, self.lateral_extra_ratio * abs(left_mm)), left_mm)
+            left_mm = left_mm * self.lateral_gain + extra
+        if self.forward_slack is not None:
+            forward_mm = self.forward_slack.command(forward_mm, self.position_tolerance_mm)
         scale = min(1.0, self.max_slide_mm / math.hypot(forward_mm, left_mm))
         self.last_lateral_extra_mm = scale * extra
         return scale * forward_mm, scale * left_mm
@@ -259,6 +343,10 @@ class MouseController:
         self._move_to(self.home_xyz_mm)
         self.arm.resync_from_present()
         self._last_lateral_dir = 0  # set down flat: no tip to undo
+        # Where the slack settles after a lift is unknown: assume the middle.
+        for axis in (self.slack, self.forward_slack):
+            if axis is not None:
+                axis.reset()
 
     def click(self, *, on_pressed: Callable[[], None] | None = None) -> None:
         if self.virtual_click:

@@ -303,11 +303,14 @@ def run(
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    # The real rig's sideways allowance is off in the simulator unless --robot
-    # sets it, e.g. --robot lateral_deadband_mm.reverse=9.
+    # The simulated arm has no sideways slack unless --lateral-slack-mm adds
+    # it, so the real rig's compensation is off unless --robot sets it, e.g.
+    # --robot lateral_slack.width_mm=6 or --robot lateral_deadband_mm.reverse=9.
     robot_config = {
         **load_config("robot"),
         "lateral_deadband_mm": {"same": 0.0, "reverse": 0.0},
+        "lateral_slack": {},
+        "forward_slack": None,
     }
     robot_config = apply_overrides(robot_config, args.robot)
     perception_config = apply_overrides(dict(load_config("perception")), args.perception)

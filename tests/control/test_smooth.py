@@ -68,7 +68,7 @@ def test_small_reversal_is_bounded_and_large_slide_is_clipped():
 
 def test_rehome_recomputes_lateral_allowance_and_logs_clipped_slide():
     cfg = {**load_config("robot"), "max_radius_mm": 12.0,
-           "lateral_deadband_mm": {"same": 1.0, "reverse": 6.0}}
+           "lateral_deadband_mm": {"same": 1.0, "reverse": 6.0}, "lateral_slack": {}}
     mouse = MouseController(RecordingArm(cfg), config=cfg)
     mouse.connect()
     mouse.move_mouse_mm(0, 2)

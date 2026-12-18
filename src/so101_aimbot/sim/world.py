@@ -70,6 +70,12 @@ class SimConfig:
     gain_scale_y: float = 1.0
     # Assumed: typical gaming-mouse lift-off distance. None tracks at any height.
     lift_off_mm: float | None = 2.0
+    # Sideways lost motion on the pad, as a play operator: a reversal must take
+    # up lateral_slack_mm of tangential motion before the sensor moves, then
+    # it reports lateral_slack_gain times the rest. 0 and 1 give a rigid arm.
+    # The real rig measured about 6.75 mm on 2026-12-18 (20261218_001924).
+    lateral_slack_mm: float = 0.0
+    lateral_slack_gain: float = 1.0
     # Display. capture_s is the logged mss grab time; latency is assumed.
     display_latency_s: float = 0.025
     capture_s: float = 0.021
@@ -237,6 +243,8 @@ class SimWorld:
         self.presses: list[float] = []
         self.lifted_steps = 0
         self.tracked_mm = 0.0
+        # Position within the sideways slack, mm (see SimConfig.lateral_slack_mm).
+        self.slack_mm = 0.0
         # Recent gripper-point positions for the viewer: (t, x, y, z, lifted).
         self.trail: deque[tuple[float, float, float, float, bool]] = deque(maxlen=4000)
 
@@ -299,6 +307,11 @@ class SimWorld:
                 heading = math.radians(pan_mid) * self.kin.pan_axis_sign
                 forward = moved[0] * math.cos(heading) + moved[1] * math.sin(heading)
                 left = -moved[0] * math.sin(heading) + moved[1] * math.cos(heading)
+                if cfg.lateral_slack_mm > 0 or cfg.lateral_slack_gain != 1.0:
+                    half = 0.5 * cfg.lateral_slack_mm
+                    slack = min(max(self.slack_mm + left, -half), half)
+                    left = cfg.lateral_slack_gain * (left + self.slack_mm - slack)
+                    self.slack_mm = slack
                 self.tracked_mm += math.hypot(forward, left)
                 # Mouse right (left < 0) turns the view right; pulling the
                 # mouse back (forward < 0) pitches the view down.

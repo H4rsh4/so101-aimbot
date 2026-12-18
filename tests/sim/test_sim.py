@@ -19,7 +19,8 @@ from so101_aimbot.sim.world import GridshotGame, SimConfig, SimWorld
 
 
 def _robot_config() -> dict[str, object]:
-    return {**load_config("robot"), "lateral_deadband_mm": {"same": 0.0, "reverse": 0.0}}
+    return {**load_config("robot"), "lateral_deadband_mm": {"same": 0.0, "reverse": 0.0}, "lateral_slack": {},
+            "forward_slack": None}
 
 
 def test_planner_perspective_model_centres_any_grid_target() -> None:
@@ -108,6 +109,26 @@ def test_short_simulated_game_hits_targets_and_logs_signed_moves(tmp_path: Path)
     assert moves and all(m["px_dx"] and m["cmd_dx_mm"] and m["target_id"] for m in moves)
     meta = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
     assert meta["source"] == "sim" and meta["sim_config"]["seed"] == 2
+
+
+def test_slack_model_learns_the_simulated_slack_from_the_screen(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    robot = {**_robot_config(), "lateral_slack": {"width_mm": 2.0, "adapt_rate": 0.5}}
+    game = run(
+        duration_s=6.0,
+        sim_config=SimConfig(seed=3, lateral_slack_mm=6.75, target_radius_px=31.0),
+        robot_config=robot,
+        perception_config=dict(load_config("perception")),
+        run_dir=run_dir,
+        report=False,
+    )
+
+    assert game["misses"] == 0
+    with (run_dir / "moves.csv").open(encoding="utf-8") as handle:
+        widths = [float(m["slack_width_mm"]) for m in csv.DictReader(handle) if m["slack_width_mm"]]
+    # The effective width is the slack plus the servo deadband at the mouse
+    # (~7.2 mm). A few seconds of play close most of the gap without overshooting it.
+    assert widths[0] == 2.0 and 5.0 < widths[-1] < 8.5
 
 
 def test_viewer_composes_before_the_first_frame() -> None:

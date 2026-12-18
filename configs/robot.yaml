@@ -15,12 +15,41 @@ max_radius_mm: 120.0
 lift_mm: 15.0
 position_tolerance_mm: 0.1
 click_within_px: 10.0
-# Extra sideways travel for motion lost on short moves and reversals. In
-# the first home round (20261216_201459) sideways moves under ~4 mm achieved
-# nothing, longer ones lost 3.5-4.4 mm and reversals ~9 mm.
-lateral_deadband_mm:
-  same: 3.5
-  reverse: 9.0
+# Sideways slack (pan-joint play loaded by pad friction), as a play operator:
+# reversing direction first takes up width_mm of sideways command before the
+# mouse moves; after that it moves gain x the command. The controller tracks
+# where the slack sits across every slide. With adapt_rate > 0 it refines
+# width and gain from the screen after each slide (logged per move).
+# After the pan screws were tightened and skates added, rounds fitted
+# width 7.0 / gain 1.05 (20261218_001924) and 4.5 / 0.90 (20261218_003819);
+# start between them. Too wide makes corrections overshoot and ping-pong, too
+# narrow only costs a same-direction correction. Each round's final values are
+# saved as slack_learned in its meta.json.
+# Short corrections lose 1-2 mm to breakaway, so the gain is learned only from
+# continuing slides of at least gain_min_slide_mm (otherwise it drifts low and
+# long slides overshoot).
+# The older fixed allowance (lateral_deadband_mm: {same, reverse}) still works
+# when lateral_slack is removed; the two cannot be combined.
+lateral_slack:
+  width_mm: 5.5
+  gain: 0.95
+  adapt_rate: 0.15
+  gain_min_slide_mm: 6.0
+  # The slack backs off this much whenever the arm stops (counts in
+  # 20261218_012913: a ~1.4 mm correction the same way delivered ~0.64 mm);
+  # learned from short continuing slides. Corrections landed within 52-54% of
+  # the ask with it against 56-70% without (count rounds, 2026-12-18). Misses
+  # happened with and without it.
+  relax_mm: 0.6
+# The same model forward/back (shoulder lift and elbow play). In 20261218_003819
+# forward slides that reversed lost a median 3.6 mm (53% of 7.8 mm), continuing
+# ones none; an arm check the same night lost ~3-4 mm on a 6 mm reversal.
+forward_slack:
+  width_mm: 3.0
+  gain: 1.0
+  adapt_rate: 0.15
+  gain_min_slide_mm: 6.0
+  relax_mm: 0.5
 short_move_px: 150.0
 short_move_gain: 1.0
 servo_p_coefficient: 72
