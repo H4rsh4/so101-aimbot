@@ -1,0 +1,86 @@
+{
+ "source": "least-squares fit of delivered (counts) vs sent per class (eval/response_fit.py), rounds 20261218_091237, 20261218_091325, 20261218_091411, 20261218_091457, 20261218_091542, 20261218_091628",
+ "note": "[k, c, samples]: delivered = k * sent + c along the move, mm. Axes are MouseController's fwd/left. Classes with under 8 samples keep the --compare file's line.",
+ "classes": {
+  "correction/fwd/+/cont": [
+   1.179,
+   -0.806,
+   84
+  ],
+  "correction/fwd/+/rev": [
+   0.44,
+   -0.739,
+   103
+  ],
+  "correction/fwd/-/cont": [
+   1.027,
+   -0.309,
+   103
+  ],
+  "correction/fwd/-/rev": [
+   0.829,
+   -0.847,
+   94
+  ],
+  "correction/left/+/cont": [
+   0.735,
+   -0.877,
+   98
+  ],
+  "correction/left/+/rev": [
+   1.192,
+   -6.763,
+   101
+  ],
+  "correction/left/-/cont": [
+   0.898,
+   -1.542,
+   112
+  ],
+  "correction/left/-/rev": [
+   0.877,
+   -4.382,
+   97
+  ],
+  "first/fwd/+/cont": [
+   0.796,
+   1.962,
+   60
+  ],
+  "first/fwd/+/rev": [
+   0.801,
+   -0.338,
+   60
+  ],
+  "first/fwd/-/cont": [
+   0.822,
+   0.417,
+   56
+  ],
+  "first/fwd/-/rev": [
+   0.833,
+   -2.193,
+   71
+  ],
+  "first/left/+/cont": [
+   0.979,
+   0.968,
+   55
+  ],
+  "first/left/+/rev": [
+   0.997,
+   -5.162,
+   55
+  ],
+  "first/left/-/cont": [
+   0.996,
+   0.742,
+   70
+  ],
+  "first/left/-/rev": [
+   1.026,
+   -5.155,
+   55
+  ]
+ }
+}

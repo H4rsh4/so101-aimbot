@@ -40,7 +40,12 @@ click_within_px: 10.0
 # error, first moves 1.36 against 1.59.
 response_model:
   enabled: true
-  init: configs/response_model.json
+  # Refit (pixi run fit-response) after the desk change of 2026-12-18 from the
+  # six rounds 091237-091628: held out per round it predicted first moves
+  # within 1.39 mm and corrections 0.98 mm, against 1.65 / 1.09 for the
+  # earlier fit (configs/response_model.json), whose short sideways
+  # corrections then delivered ~0.75 of the ask.
+  init: configs/response_model_20261218_0916.json
   forgetting: 0.97
   k_var: 0.02
   c_var: 0.5
