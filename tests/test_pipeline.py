@@ -515,3 +515,19 @@ def test_same_frame_targets_far_out_in_the_old_frame_need_a_fresh_look() -> None
     worker._step()
     assert [e[0] for e in mouse.events] == ["move", "click"]
     assert worker.stats.frame_chained == 0
+
+
+def test_expected_time_choice_prefers_cheap_vertical_moves_over_nearer_sideways_ones() -> None:
+    mouse = FakeMouse()
+    pipeline = Pipeline(
+        mouse=mouse,  # type: ignore[arg-type]
+        perception_config={"target_choice": {"x_ms_per_mm": 20.0, "y_ms_per_mm": 5.0, "lookahead": 0.0}},
+        robot_config={},
+        actuate=True,
+    )
+    worker = ControlWorker(pipeline)
+    side, down = Target(300.0, 100.0, radius_px=20.0), Target(100.0, 350.0, radius_px=20.0)
+    seen = PerceptionResult(targets=[side, down], cursor=CursorState(100.0, 100.0), selected=side)
+    assert worker._choose_target(seen).selected is down
+    nearest = ControlWorker(Pipeline(mouse=mouse, perception_config={}, robot_config={}, actuate=True))  # type: ignore[arg-type]
+    assert nearest._choose_target(seen).selected is side

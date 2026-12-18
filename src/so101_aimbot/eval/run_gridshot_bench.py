@@ -44,7 +44,7 @@ from so101_aimbot.pipeline import Pipeline
 # Config values that change benchmark results; saved with each run.
 TRACKED_PERCEPTION_KEYS = [
     "frame_delay_s", "max_corrections", "stable_tol_px", "max_stable_frames",
-    "respawn_wait_s", "click_radius_ratio", "detect_scale", "cursor_mode", "frame_chain",
+    "respawn_wait_s", "click_radius_ratio", "detect_scale", "cursor_mode", "frame_chain", "target_choice",
 ]
 TRACKED_ROBOT_KEYS = [
     "click_within_px", "short_move_px", "short_move_gain", "motion", "virtual_click",

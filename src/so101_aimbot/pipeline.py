@@ -514,6 +514,11 @@ class ControlWorker(threading.Thread):
         # After a click the game spawns a replacement target; wait up to this
         # long for the target count to recover before picking the nearest one.
         self.respawn_wait_s = float(cfg.get("respawn_wait_s", 0.2))
+        # Which target next: "nearest", or by expected time (cost_* below):
+        # ms per mm sideways and vertical, extra for a move too long to check
+        # on the counts, and the share of the cheapest following target added.
+        choice = cfg.get("target_choice", "nearest")
+        self.choice = dict(choice) if isinstance(choice, dict) else None
         self._min_seq = 0
         self._just_clicked = False
         self._target_count = 0
@@ -563,6 +568,7 @@ class ControlWorker(threading.Thread):
                 return
 
         plan_snap = self._last_snap or snap
+        perception = self._choose_target(perception)
         command = self._plan(perception)
         if command is None:
             return
@@ -835,6 +841,39 @@ class ControlWorker(threading.Thread):
                            "used": [target], "left": int(chain)}
         return clicked
 
+    def _move_cost(self, dx_mm: float, dy_mm: float) -> float:
+        """Expected milliseconds to reach a target this far away (screen mm)."""
+        c = self.choice or {}
+        cost = float(c.get("x_ms_per_mm", 11.3)) * abs(dx_mm) + float(c.get("y_ms_per_mm", 7.8)) * abs(dy_mm)
+        if math.hypot(dx_mm, dy_mm) > getattr(self.pipeline.mouse, "count_verify_max_mm", math.inf):
+            cost += float(c.get("far_ms", 150.0))
+        return cost
+
+    def _cheapest(self, options: list[tuple[Target, tuple[float, float]]]) -> tuple[Target, tuple[float, float]] | None:
+        """The option (target, mm still to go) with the lowest expected time, looking one target ahead."""
+        ahead = float((self.choice or {}).get("lookahead", 0.5))
+        best = None
+        for t, rest in options:
+            cost = self._move_cost(*rest)
+            following = [self._move_cost(r[0] - rest[0], r[1] - rest[1]) for u, r in options if u is not t]
+            if following:
+                cost += ahead * min(following)
+            if best is None or cost < best[0]:
+                best = (cost, t, rest)
+        return None if best is None else (best[1], best[2])
+
+    def _choose_target(self, perception: PerceptionResult) -> PerceptionResult:
+        """Pick the next target by expected time instead of distance (``target_choice``)."""
+        cursor = perception.cursor
+        if self.choice is None or cursor is None or len(perception.targets) < 2:
+            return perception
+        options = [(t, pixel_delta_to_mouse_mm(t.x - cursor.x, t.y - cursor.y)) for t in perception.targets
+                   if math.hypot(t.x - cursor.x, t.y - cursor.y) > t.radius_px]
+        chosen = self._cheapest(options)
+        if chosen is None or chosen[0] is perception.selected:
+            return perception
+        return PerceptionResult(targets=perception.targets, cursor=cursor, selected=chosen[0])
+
     def _step_from_frame(self) -> bool:
         """Go for another target from the last plan frame, steered by the counts.
 
@@ -852,6 +891,7 @@ class ControlWorker(threading.Thread):
         got = mouse.counted_view_mm(ref)
         px_per_mm = current_calibration().px_per_mm_x
         best = None
+        options = []
         for t in perception.targets:
             if any(t is u for u in chain["used"]):
                 continue
@@ -865,11 +905,15 @@ class ControlWorker(threading.Thread):
                 # (Checking the remaining move instead let targets 33-40 mm
                 # out of an old frame through.)
                 continue
+            options.append((t, (want[0] - got[0], want[1] - got[1]), want))
             if best is None or rest < best[0]:
                 best = (rest, t, want)
         if best is None:
             return False
         _, target, want = best
+        if self.choice is not None:
+            chosen = self._cheapest([(t, r) for t, r, _ in options])
+            target, want = next((t, w) for t, _, w in options if t is chosen[0])
         self._just_clicked = False
         self.stats.frame_chained += 1
         clicked = self._finish_on_counts(want, ref, target.radius_px, cursor, plan_snap,

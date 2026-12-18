@@ -85,3 +85,13 @@ respawn_wait_s: 0.1
 # by the counts, before looking again: Gridshot's spheres stay put, so the
 # other two are still where that frame showed them. 0 always looks again.
 frame_chain: 2
+# Next target by expected time, not distance: ms per mm sideways and vertical,
+# extra ms when a move is too long to check on the counts, and the share of
+# the cheapest following target counted. target_choice: nearest turns it off.
+# Fitted on 491 targets of the sens 4 rounds (2026-12-18): 370 + 11.3|dx| +
+# 7.8|dy| ms, plus 150 ms past the count-check limit.
+target_choice:
+  x_ms_per_mm: 11.3
+  y_ms_per_mm: 7.8
+  far_ms: 150.0
+  lookahead: 0.5
