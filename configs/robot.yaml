@@ -30,6 +30,37 @@ click_within_px: 10.0
 # long slides overshoot).
 # The older fixed allowance (lateral_deadband_mm: {same, reverse}) still works
 # when lateral_slack is removed; the two cannot be combined.
+# Count feedback: the arm's mouse is also read directly (Windows Raw Input,
+# this device only), so each move knows how far the mouse really went. The
+# main slide aims approach_short_mm short on each axis and stops early if the
+# counts on its larger axis get there first (allowing stop_lag_s of coast at
+# the speed the mouse had). Then the arm creeps toward whatever the counts
+# say is missing, at a speed proportional to it (reached in creep_tau_s,
+# between creep_min_mm_s and creep_mm_s), never pushing an axis back past its
+# target, until within tolerance_mm (stopping lag_s of creep early for the
+# coast). Both lags are learned. The slack models learn from the counts; the
+# screen calibrates game mm per counted mm sideways (scale_x). Remove this block, or pass --no-counts to
+# pixi run play, to go back to screen-only corrections.
+# List the mice Windows sees: pixi run python -m so101_aimbot.control.raw_mouse
+count_feedback:
+  enabled: true
+  device: VID_1038&PID_183A
+  counts_per_inch: 800
+  creep_mm_s: 150.0
+  creep_min_mm_s: 30.0
+  creep_tau_s: 0.05
+  tolerance_mm: 0.4
+  drift_tolerance_mm: 1.0
+  max_creep_mm: 12.0
+  quiet_s: 0.02
+  quiet_max_s: 0.06
+  lag_s: 0.02
+  stop_lag_s: 0.05
+  approach_short_mm: 1.0
+  approach_short_ratio: 0.06
+  # Off: on the arm the coast after an abrupt stop at full speed varied from
+  # 0 to 3 mm, so it stopped too early or overshot anyway (2026-12-18 check).
+  early_stop: false
 lateral_slack:
   width_mm: 5.5
   gain: 0.95

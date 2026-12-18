@@ -29,7 +29,10 @@ class MouseController:
         *,
         kinematics: So101Kinematics | None = None,
         config: Mapping[str, Any] | None = None,
+        counter: Any | None = None,
     ) -> None:
+        """``counter`` replaces the raw mouse reader (tests); it needs ``read()``
+        returning total x and y counts and a time, like ``RawMouseCounter``."""
         self.arm = arm
         self.config = dict(config) if config is not None else load_config("robot")
         self.home_arm_deg = _home_arm(self.config)
@@ -91,6 +94,50 @@ class MouseController:
         self.forward_slack: PlayAxis | None = (
             PlayAxis(forward_slack, "forward_slack") if forward_slack else None
         )
+        # Count feedback: the arm's own mouse reports where it really went. The
+        # main slide aims a little short and can stop early if the counts get
+        # there first; a creep in the same direction then finishes the move
+        # on the counts.
+        feedback = dict(self.config.get("count_feedback") or {})
+        self.count_device = str(feedback.get("device", "")) if feedback.get("enabled", True) else ""
+        self.counts_per_mm = float(feedback.get("counts_per_inch", 800.0)) / 25.4
+        # Game millimetres per sensor millimetre, sideways and forward. The
+        # sideways one is refined from the screen after every move.
+        self.count_scale_x = float(feedback.get("scale_x", 1.0))
+        self.count_scale_y = float(feedback.get("scale_y", 1.0))
+        self.count_scale_rate = float(feedback.get("scale_rate", 0.2))
+        # Creep speed is proportional to what is still missing (reached in
+        # creep_tau_s), between creep_min_mm_s and creep_mm_s.
+        self.creep_mm_s = float(feedback.get("creep_mm_s", 100.0))
+        self.creep_min_mm_s = float(feedback.get("creep_min_mm_s", 25.0))
+        self.creep_tau_s = float(feedback.get("creep_tau_s", 0.08))
+        # The counts are exact, so the slack models may learn faster from them.
+        self.count_adapt_rate = feedback.get("adapt_rate")
+        self.creep_tolerance_mm = float(feedback.get("tolerance_mm", 0.4))
+        # Drift on the other axis (or an overshoot) is pulled back beyond this.
+        self.creep_drift_tolerance_mm = float(feedback.get("drift_tolerance_mm", 0.8))
+        # With count feedback a move is settled once the mouse goes quiet.
+        self.counts_quiet_s = float(feedback.get("quiet_s", 0.02))
+        self.counts_quiet_max_s = float(feedback.get("quiet_max_s", 0.15))
+        self.creep_max_mm = float(feedback.get("max_creep_mm", 12.0))
+        # How long the mouse keeps going after the commands stop, as a time at
+        # the speed it had: during a creep, and when a full-speed slide is
+        # stopped early. Both are learned.
+        self.creep_lag_s = float(feedback.get("lag_s", 0.03))
+        self.stop_lag_s = float(feedback.get("stop_lag_s", 0.05))
+        self._stop_info: tuple[int, float, float] | None = None
+        # Aim short by this much plus a share of the distance: long fast slides
+        # overshoot by up to ~3 mm as the mouse breaks free, and the creep
+        # only finishes moves the same way.
+        self.approach_short_mm = float(feedback.get("approach_short_mm", 1.0))
+        self.approach_short_ratio = float(feedback.get("approach_short_ratio", 0.0))
+        self.early_stop = bool(feedback.get("early_stop", True))
+        self.counter = counter
+        self.last_counter: Any | None = None
+        self._owns_counter = False
+        self._view_pending: tuple[int, int] | None = None
+        # Counts of the most recent move_mouse_mm, for the bench log.
+        self.last_counts: dict[str, float] | None = None
         # Final slide request in mouse coordinates, after compensation and clipping.
         self.last_slide_mm = (0.0, 0.0)
         # Sideways travel added to the most recent move_mouse_mm (signed, mm).
@@ -106,6 +153,21 @@ class MouseController:
     def connect(self) -> None:
         if not self.arm.connected:
             self.arm.connect()
+        if self.counter is None and self.count_device and not self.arm.dry_run:
+            from so101_aimbot.control.raw_mouse import RawMouseCounter
+
+            self.counter = RawMouseCounter(self.count_device)
+            self.counter.start()
+            self._owns_counter = True
+
+    def disconnect(self) -> None:
+        """Stop the raw mouse reader (the arm is disconnected separately)."""
+        if self._owns_counter and self.counter is not None:
+            self.counter.stop()
+            # Kept for the run logs (its history and button events).
+            self.last_counter = self.counter
+            self.counter = None
+            self._owns_counter = False
 
     def teach_home_from_current(self) -> dict[str, Any]:
         """Return the calibration values that should be persisted."""
@@ -183,6 +245,9 @@ class MouseController:
 
         A move that would leave the pad disk is made in one slide from home
         instead of being split, because lifting mid-move costs accuracy.
+
+        With count feedback the slide aims a little short, may stop early when
+        the counts get there first, and a creep finishes it on the counts.
         """
         self.last_traj_s = 0.0
         self.last_settle_s = 0.0
@@ -191,6 +256,7 @@ class MouseController:
         self.last_lateral_extra_mm = 0.0
         self.last_slide_mm = (0.0, 0.0)
         self.last_settle_error_mm = None
+        self.last_counts = None
         for axis in (self.slack, self.forward_slack):
             if axis is not None:
                 axis.last = None
@@ -198,13 +264,20 @@ class MouseController:
             return
 
         requested = forward_mm, left_mm
-        forward_mm, left_mm = self._slide_request(*requested)
+        use_counts = (self.counter is not None
+                      and max(abs(forward_mm), abs(left_mm)) > self.creep_tolerance_mm)
+        plan = requested
+        if use_counts:
+            # Aim short on each axis, so the move ends with a creep the same
+            # way instead of an overshoot that needs a reversal.
+            plan = tuple(self._short(v) for v in requested)
+        forward_mm, left_mm = self._slide_request(*plan)
         target = self._mouse_target_xyz(forward_mm, left_mm)
         if not self._on_pad(target):
             self.go_home()
             self.last_rehomed = True
             # A lift clears the previous loading direction.
-            forward_mm, left_mm = self._slide_request(*requested)
+            forward_mm, left_mm = self._slide_request(*plan)
             target = self._mouse_target_xyz(forward_mm, left_mm)
             if not self._on_pad(target):
                 lo, hi = 0.0, 1.0
@@ -223,7 +296,12 @@ class MouseController:
         end_rel = target[:2] - self.pan_axis_xy_mm
         turn_rad = math.atan2(end_rel[1], end_rel[0]) - math.atan2(start_rel[1], start_rel[0])
         initial[0] += math.degrees(turn_rad) * self.kinematics.pan_axis_sign
-        self._move_to(target, initial_deg=initial)
+        start_xyz = self.commanded_xyz_mm()
+        c0 = self.counter.read() if self.counter is not None else None
+        should_stop = self._stop_when_counted(c0, requested) if use_counts and self.early_stop else None
+        stopped = self._move_to(target, initial_deg=initial, should_stop=should_stop)
+        if stopped:
+            forward_mm, left_mm = self._mouse_delta_mm(start_xyz, self.commanded_xyz_mm())
         self.last_slide_mm = forward_mm, left_mm
         if self.slack is not None:
             self.slack.advance(left_mm)
@@ -231,6 +309,222 @@ class MouseController:
             self.forward_slack.advance(forward_mm)
         if abs(requested[1]) > self.position_tolerance_mm:
             self._last_lateral_dir = 1 if left_mm > 0 else -1
+        if c0 is not None:
+            self._finish_on_counts(c0, requested, stopped=stopped)
+
+    def _short(self, want_mm: float) -> float:
+        if abs(want_mm) <= self.creep_tolerance_mm:
+            return want_mm
+        short = self.approach_short_mm + self.approach_short_ratio * abs(want_mm)
+        return want_mm - math.copysign(min(short, 0.5 * abs(want_mm)), want_mm)
+
+    # ------------------------------------------------------------ count feedback
+
+    def _counted_mm(self, since: tuple[int, int, float]) -> tuple[float, float]:
+        """Game millimetres (forward, left) the mouse has reported since ``since``."""
+        x, y, _ = self.counter.read()
+        return (
+            -(y - since[1]) * self.count_scale_y / self.counts_per_mm,
+            -(x - since[0]) * self.count_scale_x / self.counts_per_mm,
+        )
+
+    def _stop_when_counted(
+        self, since: tuple[int, int, float], want: tuple[float, float]
+    ) -> Callable[[], bool]:
+        """End the slide once the larger axis, plus its expected coast, reaches its target.
+
+        Stopping cuts both axes short; the creep finishes the other one.
+        """
+        axis = 0 if abs(want[0]) >= abs(want[1]) else 1
+        sign = 1.0 if want[axis] > 0 else -1.0
+        last = {"t": time.perf_counter(), "got": 0.0}
+        self._stop_info = None
+
+        def check() -> bool:
+            got = self._counted_mm(since)[axis]
+            now = time.perf_counter()
+            speed = (got - last["got"]) / max(now - last["t"], self.dt_s)
+            last.update(t=now, got=got)
+            if sign * (want[axis] - got) <= abs(speed) * self.stop_lag_s:
+                self._stop_info = (axis, got, abs(speed))
+                return True
+            return False
+
+        return check
+
+    def _finish_on_counts(
+        self, since: tuple[int, int, float], want: tuple[float, float], *, stopped: bool
+    ) -> None:
+        """Learn the slack from the slide's counted travel, then creep the rest of the way."""
+        if self.slack is not None or self.forward_slack is not None:
+            # Learn from where the mouse stopped, not where it was still coasting.
+            self.wait_counts_quiet()
+        slid = self._counted_mm(since)
+        if self.count_adapt_rate is not None:
+            for axis in (self.slack, self.forward_slack):
+                if axis is not None and axis.adapt_rate > 0:
+                    axis.adapt_rate = float(self.count_adapt_rate)
+        if stopped and self._stop_info is not None and not self.arm.dry_run:
+            axis, at_stop, speed = self._stop_info
+            if speed > 5.0:
+                coast = (slid[axis] - at_stop) * (1 if want[axis] > 0 else -1)
+                self.stop_lag_s = min(max(self.stop_lag_s + 0.3 * (max(coast, 0.0) / speed - self.stop_lag_s), 0.0), 0.15)
+        if self.forward_slack is not None:
+            self.forward_slack.observe(slid[0])
+        if self.slack is not None:
+            self.slack.observe(slid[1])
+        crept, creep_s = self._creep(since, want)
+        x, y, _ = self.counter.read()
+        dx, dy = x - since[0], y - since[1]
+        self._view_pending = (dx, dy)
+        self.last_counts = {
+            "dx_mm": dx / self.counts_per_mm,
+            "dy_mm": dy / self.counts_per_mm,
+            "slide_dx_mm": -slid[1] / self.count_scale_x,
+            "slide_dy_mm": -slid[0] / self.count_scale_y,
+            "creep_dx_mm": -crept[1],
+            "creep_dy_mm": -crept[0],
+            "creep_ms": 1e3 * creep_s,
+            "early_stop": stopped,
+            "scale_x": self.count_scale_x,
+            "lag_ms": 1e3 * self.creep_lag_s,
+            "stop_lag_ms": 1e3 * self.stop_lag_s,
+        }
+
+    def _creep(self, since: tuple[int, int, float], want: tuple[float, float]) -> tuple[tuple[float, float], float]:
+        """Push in small steps toward whatever the counts say is still missing, on both axes.
+
+        An asked axis short of its target is pushed on to within
+        ``tolerance_mm`` and never pushed back (an overshoot is left to the
+        screen); an axis that was not asked but drifted is pulled back, one
+        way only, beyond ``drift_tolerance_mm``.
+        Speed is proportional to how far the arm still has to go, the slack
+        the model says is left to take up included. Once an axis is moving
+        toward its target it stops a little early for the coast (learned).
+        Returns the commanded creep (forward, left) and its duration.
+        """
+        tol, drift_tol = self.creep_tolerance_mm, self.creep_drift_tolerance_mm
+        axes = (self.forward_slack, self.slack)
+        realtime = not self.arm.dry_run
+        started = time.perf_counter()
+        start_xyz = self.commanded_xyz_mm()
+        before = prev = self._counted_mm(since)
+        direction = [0.0, 0.0]
+        travelled, next_t, by_counts = 0.0, started, False
+        at_stop, last_speed, pushed = before, self.creep_min_mm_s, False
+        while travelled < self.creep_max_mm:
+            got = self._counted_mm(since)
+            speed_now = [(got[i] - prev[i]) / self.dt_s for i in range(2)]
+            prev = got
+            togo = [0.0, 0.0]
+            for i in range(2):
+                e = want[i] - got[i]
+                d = 1.0 if e > 0 else -1.0
+                asked = abs(want[i]) > tol
+                if asked and e * want[i] <= 0:
+                    continue  # reached or past: an overshoot is left to the screen
+                if not asked and direction[i] and d != direction[i]:
+                    continue  # drift is pulled back one way only
+                toward = d * speed_now[i] > 5.0
+                limit = tol if asked else drift_tol
+                if toward:
+                    limit = max(limit, d * speed_now[i] * self.creep_lag_s)
+                if abs(e) <= limit:
+                    continue
+                direction[i] = d
+                # Slack still to take up before the mouse follows (none once it moves).
+                axis = axes[i]
+                takeup = 0.0 if toward or axis is None else 0.5 * axis.width_mm * (1.0 - d * axis.u)
+                togo[i] = d * (abs(e) + takeup)
+            if not any(togo):
+                by_counts, at_stop = pushed, got
+                break
+            norm = math.hypot(*togo)
+            last_speed = min(max(norm / self.creep_tau_s, self.creep_min_mm_s), self.creep_mm_s)
+            step = [v / norm * last_speed * self.dt_s for v in togo]
+            target = self._mouse_target_xyz(step[0], step[1])
+            if not self._on_pad(target):
+                break
+            ik_started = time.perf_counter()
+            q = self.kinematics.inverse(target, initial_deg=self.arm.commanded_arm[:4],
+                                        tolerance_mm=self.position_tolerance_mm)
+            self.last_ik_s += time.perf_counter() - ik_started
+            self.arm.move_arm([*q, self.wrist_roll_deg])
+            for i, axis in enumerate(axes):
+                if axis is not None and step[i] and axis.width_mm > 0:
+                    axis.u = min(max(axis.u + 2.0 * step[i] / axis.width_mm, -1.0), 1.0)
+            travelled += last_speed * self.dt_s
+            pushed = True
+            if realtime:
+                next_t += self.dt_s
+                time.sleep(max(0.0, next_t - time.perf_counter()))
+        if not pushed:
+            return (0.0, 0.0), 0.0
+        streamed = time.perf_counter()
+        self._wait_counts_quiet()
+        self.last_traj_s += streamed - started
+        self.last_settle_s += time.perf_counter() - streamed
+        final = self._counted_mm(since)
+        crept = self._mouse_delta_mm(start_xyz, self.commanded_xyz_mm())
+        if realtime and by_counts:
+            # How far the mouse coasted after the creep stopped, as a time at creep speed.
+            coast = max([max(0.0, (final[i] - at_stop[i]) * direction[i]) for i in range(2) if direction[i]] or [0.0])
+            coast_s = coast / last_speed
+            self.creep_lag_s = min(max(self.creep_lag_s + 0.3 * (coast_s - self.creep_lag_s), 0.0), 0.04)
+        for i, axis in enumerate(axes):
+            if axis is not None and abs(crept[i]) > 1e-6:
+                sign = 1.0 if crept[i] > 0 else -1.0
+                axis.settle(sign, sign * (final[i] - before[i]) > 0.3, 0.0)
+        return crept, time.perf_counter() - started
+
+    def wait_counts_quiet(self) -> None:
+        """Wait until the mouse has reported no more than a count for ``quiet_s`` (it has stopped)."""
+        if self.counter is None or self.arm.dry_run:
+            return
+        deadline = time.perf_counter() + self.counts_quiet_max_s
+        x, y, t = self.counter.read()
+        last, quiet_since = (x, y), (t or time.perf_counter())
+        while True:
+            now = time.perf_counter()
+            if now - quiet_since >= self.counts_quiet_s or now >= deadline:
+                return
+            time.sleep(0.003)
+            x, y, _ = self.counter.read()
+            if abs(x - last[0]) > 1 or abs(y - last[1]) > 1:
+                last, quiet_since = (x, y), time.perf_counter()
+
+    _wait_counts_quiet = wait_counts_quiet
+
+    def observe_view_lateral(self, achieved_left_mm: float) -> dict[str, float] | None:
+        """The screen's measure of the last move's sideways travel (game mm, left).
+
+        With count feedback the slack is learned from the counts, so the
+        screen instead calibrates game millimetres per counted millimetre.
+        Without it, this is ``observe_lateral``.
+        """
+        if self.counter is None:
+            return self.observe_lateral(achieved_left_mm)
+        pending, self._view_pending = self._view_pending, None
+        if pending is None:
+            return None
+        counted = -pending[0] / self.counts_per_mm
+        if abs(counted) < 3.0:
+            return None
+        ratio = achieved_left_mm / counted
+        if not 0.6 <= ratio <= 1.6:
+            return None
+        self.count_scale_x += self.count_scale_rate * (ratio - self.count_scale_x)
+        return {"scale_x": self.count_scale_x, "ratio": ratio, "observed_left_mm": achieved_left_mm}
+
+    def _mouse_delta_mm(self, start_xyz: np.ndarray, end_xyz: np.ndarray) -> tuple[float, float]:
+        """Mouse-frame (forward, left) of a move between two pad points: the inverse of ``_mouse_target_xyz``."""
+        a = start_xyz[:2] - self.pan_axis_xy_mm
+        b = end_xyz[:2] - self.pan_axis_xy_mm
+        r0, r1 = math.hypot(*a), math.hypot(*b)
+        turn = math.atan2(b[1], b[0]) - math.atan2(a[1], a[0])
+        radial, tangential = r1 - r0, turn * 0.5 * (r0 + r1)
+        cos_h, sin_h = math.cos(self._mouse_heading_rad), math.sin(self._mouse_heading_rad)
+        return radial * cos_h + tangential * sin_h, -radial * sin_h + tangential * cos_h
 
     # ----------------------------------------------- sideways slack (compatibility)
 
@@ -363,7 +657,9 @@ class MouseController:
         *,
         relative_to_home: bool = False,
         initial_deg: Sequence[float] | None = None,
-    ) -> None:
+        should_stop: Callable[[], bool] | None = None,
+    ) -> bool:
+        """Stream a trajectory to a pad point and settle. True if ``should_stop`` ended it early."""
         target = np.asarray(xyz_mm, dtype=float).reshape(3)
         if relative_to_home:
             target[:2] += self.home_xyz_mm[:2]
@@ -381,7 +677,7 @@ class MouseController:
             self.arm.move_arm([*active_deg, self.wrist_roll_deg])
 
         started = time.perf_counter()
-        run_joint_trajectory(
+        stopped = run_joint_trajectory(
             dt_s=self.dt_s,
             current_deg=current_arm[:4],
             target_deg=target_active,
@@ -389,6 +685,7 @@ class MouseController:
             on_sample=command,
             realtime=not self.arm.dry_run,
             synchronization=self.synchronization,
+            should_stop=should_stop,
         )
         streamed = time.perf_counter()
         self.arm.wait_until_settled()
@@ -401,6 +698,7 @@ class MouseController:
                 - self.kinematics.forward(self.arm.commanded_arm[:4]).position_mm
             )
             self.last_settle_error_mm = (float(error[0]), float(error[1]))
+        return stopped
 
 
 def execute_mouse_command(arm: ArmController, command: MouseCommand) -> None:

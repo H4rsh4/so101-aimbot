@@ -53,8 +53,14 @@ def run_joint_trajectory(
     on_sample: Callable[[list[float]], None],
     realtime: bool = True,
     synchronization: str = "phase",
-) -> None:
-    """Stream a four-joint trajectory in degrees."""
+    should_stop: Callable[[], bool] | None = None,
+) -> bool:
+    """Stream a four-joint trajectory in degrees.
+
+    ``should_stop`` is checked after every sample; when it returns True the
+    stream ends there and the servos hold that sample. Returns True if the
+    trajectory was stopped early.
+    """
     if dt_s <= 0.0:
         raise ValueError("dt_s must be positive")
     if synchronization not in SYNCHRONIZATION:
@@ -82,9 +88,12 @@ def run_joint_trajectory(
         if res not in (Result.Working, Result.Finished):
             raise ValueError(f"Ruckig failed with result {res}")
         on_sample(list(out.new_position))
+        if res == Result.Working and should_stop is not None and should_stop():
+            return True
         out.pass_to_input(inp)
         if realtime:
             next_t += float(dt_s)
             sleep_s = next_t - time.perf_counter()
             if sleep_s > 0.0:
                 time.sleep(sleep_s)
+    return False

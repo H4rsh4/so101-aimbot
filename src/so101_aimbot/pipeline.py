@@ -668,6 +668,7 @@ class ControlWorker(threading.Thread):
         servo_err = getattr(mouse, "last_settle_error_mm", None)
         slide = getattr(mouse, "last_slide_mm", None)
         slack = getattr(mouse, "last_slack", None)
+        counts = getattr(mouse, "last_counts", None)
         self._observe_from = (self._target.index, _sideways_mm(perception)) if observe else None
 
         rec = self._target
@@ -716,13 +717,31 @@ class ControlWorker(threading.Thread):
             slack_width_mm=slack["width_mm"] if slack else None,
             slack_gain=slack["gain"] if slack else None,
             predicted_dx_mm=-slack["predicted_left_mm"] if slack else None,
+            # Count feedback: sensor millimetres the arm's mouse reported for
+            # the whole move and for the main slide, the creep that finished
+            # it (commanded, screen-right sign), and whether the slide stopped
+            # early on the counts.
+            count_dx_mm=counts["dx_mm"] if counts else None,
+            count_dy_mm=counts["dy_mm"] if counts else None,
+            count_slide_dx_mm=counts["slide_dx_mm"] if counts else None,
+            count_slide_dy_mm=counts["slide_dy_mm"] if counts else None,
+            creep_dx_mm=counts["creep_dx_mm"] if counts else None,
+            creep_dy_mm=counts["creep_dy_mm"] if counts else None,
+            creep_ms=counts["creep_ms"] if counts else None,
+            early_stop=counts["early_stop"] if counts else None,
+            count_scale_x=counts["scale_x"] if counts else None,
+            count_lag_ms=counts["lag_ms"] if counts else None,
+            count_stop_lag_ms=counts["stop_lag_ms"] if counts else None,
         )
         self.pipeline.log(
             f"{label} "
             f"px=({target.x - cursor.x:+.1f}, {target.y - cursor.y:+.1f}) "
             f"mm=({command.dx:+.2f}, {command.dy:+.2f})"
             f"  age={1e3 * latency_s:.0f}ms"
-            f"{'  rehomed' if rehomed else ''}"
+            + (f"  counted ({counts['dx_mm']:+.2f}, {counts['dy_mm']:+.2f})"
+               f" (creep ({counts['creep_dx_mm']:+.2f}, {counts['creep_dy_mm']:+.2f}) in {counts['creep_ms']:.0f}ms"
+               f"{', stopped early' if counts['early_stop'] else ''})" if counts else "")
+            + ("  rehomed" if rehomed else "")
         )
         if self.pipeline.actuate and mouse is not None:
             self.stats.moves += 1
@@ -738,7 +757,7 @@ class ControlWorker(threading.Thread):
         """
         pending, self._observe_from = self._observe_from, None
         mouse = self.pipeline.mouse
-        observe = getattr(mouse, "observe_lateral", None)
+        observe = getattr(mouse, "observe_view_lateral", None) or getattr(mouse, "observe_lateral", None)
         if pending is None or observe is None or not self.pipeline.actuate:
             return
         index, before = pending
@@ -746,11 +765,13 @@ class ControlWorker(threading.Thread):
         if index != self._target.index or before is None or after is None:
             return
         update = observe(-(before - after))  # screen right is mouse left negative
-        if update:
+        if update and "width_mm" in update:
             self.pipeline.log(
                 f"  slack {update['width_mm']:.2f} mm, gain {update['gain']:.3f} "
                 f"(saw {-update['observed_left_mm']:+.2f}, expected {-update['predicted_left_mm']:+.2f} mm)"
             )
+        elif update:
+            self.pipeline.log(f"  counts scale {update['scale_x']:.3f} (screen/counts {update['ratio']:.3f})")
 
     def _plan(self, perception: PerceptionResult) -> MouseCommand | None:
         started = time.perf_counter()

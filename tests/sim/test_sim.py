@@ -20,7 +20,7 @@ from so101_aimbot.sim.world import GridshotGame, SimConfig, SimWorld
 
 def _robot_config() -> dict[str, object]:
     return {**load_config("robot"), "lateral_deadband_mm": {"same": 0.0, "reverse": 0.0}, "lateral_slack": {},
-            "forward_slack": None}
+            "forward_slack": None, "count_feedback": None}
 
 
 def test_planner_perspective_model_centres_any_grid_target() -> None:

@@ -49,7 +49,7 @@ TRACKED_PERCEPTION_KEYS = [
 TRACKED_ROBOT_KEYS = [
     "click_within_px", "short_move_px", "short_move_gain", "motion", "virtual_click",
     "lateral_deadband_mm", "lateral_gain", "lateral_ignore_radius_ratio", "max_slide_mm",
-    "lateral_slack", "forward_slack",
+    "lateral_slack", "forward_slack", "count_feedback",
 ]
 
 
@@ -81,18 +81,32 @@ def parse_args() -> argparse.Namespace:
                              "into <run>/video/, then cut a synchronized review.")
     parser.add_argument("--no-review", action="store_true",
                         help="With --record, skip the review (run pixi run trial-review later).")
+    parser.add_argument("--sensitivity", type=float, default=None,
+                        help="AimCrane only. Game sensitivity for this round instead of "
+                             "configs/aimcrane.yaml (the planner scales follow it).")
+    parser.add_argument("--yes", action="store_true",
+                        help="Start without waiting for Enter (the arm homes and the game "
+                             "opens straight away).")
+    counts = parser.add_mutually_exclusive_group()
+    counts.add_argument("--counts", action="store_true",
+                        help="Also steer each slide on the arm mouse's own counts with a creep "
+                             "(count_feedback.creep in configs/robot.yaml).")
+    counts.add_argument("--no-counts", action="store_true",
+                        help="Do not read the arm mouse at all: screen-only clicks and corrections.")
     parser.add_argument("--smooth", action="store_true",
                         help="AimCrane only. Halve game sensitivity, slow the trajectory and "
                              "limit lateral corrections for this round.")
     args = parser.parse_args()
-    if args.smooth and args.game != "aimcrane":
-        parser.error("--smooth needs --game aimcrane "
+    if (args.smooth or args.sensitivity) and args.game != "aimcrane":
+        parser.error("--smooth and --sensitivity need --game aimcrane "
                      "(pixi run play or trial)")
     return args
 
 
-def wait_for_enter(prompt: str) -> None:
+def wait_for_enter(prompt: str, *, skip: bool = False) -> None:
     print(prompt)
+    if skip:
+        return
 
     def on_press(key: keyboard.Key | keyboard.KeyCode | None) -> bool | None:
         return False if key == keyboard.Key.enter else None
@@ -118,6 +132,11 @@ def main() -> None:
     robot_config = load_config("robot")
     if args.smooth:
         robot_config = smooth_robot_config(robot_config)
+    if args.no_counts:
+        robot_config = {**robot_config, "count_feedback": None}
+    elif args.counts:
+        robot_config = {**robot_config, "count_feedback": {
+            **(robot_config.get("count_feedback") or {}), "enabled": True, "creep": True}}
     if web:
         from so101_aimbot.game.aimcrane import GameSettings
 
@@ -126,6 +145,9 @@ def main() -> None:
             settings = settings.smooth()
             print(f"Smooth trial, game sensitivity {settings.sensitivity:g}, "
                   f"maximum slide {robot_config['max_slide_mm']:g} mm")
+        if args.sensitivity:
+            settings = replace(settings, sensitivity=float(args.sensitivity))
+            print(f"Game sensitivity {settings.sensitivity:g} for this round")
         args.duration = float(settings.length_s) + 10.0
     recorder = BenchRecorder()
     arm = ArmController(config=robot_config)
@@ -162,6 +184,7 @@ def main() -> None:
                 "Robot homed. Press Enter to open AimCrane and play one round.\n"
                 "Hands off the mouse and touchpad once the game opens; "
                 "Escape or q stops the robot.",
+                skip=args.yes,
             )
             start_capture()
             session = AimCraneSession(settings)
@@ -186,7 +209,7 @@ def main() -> None:
                 f"{calibration.px_per_mm_y:.2f} px/mm forward ({cpi_y:g} CPI)"
             )
         else:
-            wait_for_enter("Robot homed. Press Enter to start (same as main.py).")
+            wait_for_enter("Robot homed. Press Enter to start (same as main.py).", skip=args.yes)
             start_capture()
             countdown(args.countdown)
 
@@ -246,6 +269,7 @@ def main() -> None:
         if pipeline is not None:
             pipeline.stop()
             pipeline.join(timeout=15.0)
+        mouse.disconnect()
         arm.disconnect()
         if session is not None:
             try:
@@ -280,6 +304,16 @@ def main() -> None:
         meta["slack_learned"] = {"width_mm": mouse.slack_width_mm, "gain": mouse.slack_gain,
                                  "relax_mm": mouse.slack.relax_mm}
         print(f"Slack model ended at width {mouse.slack_width_mm:.2f} mm, gain {mouse.slack_gain:.3f}")
+    if getattr(mouse, "count_device", ""):
+        meta["count_feedback_learned"] = {"scale_x": mouse.count_scale_x, "lag_s": mouse.creep_lag_s,
+                                          "stop_lag_s": mouse.stop_lag_s}
+        meta["slack_learned_forward"] = (
+            {"width_mm": mouse.forward_slack.width_mm, "gain": mouse.forward_slack.gain,
+             "relax_mm": mouse.forward_slack.relax_mm}
+            if mouse.forward_slack is not None else None
+        )
+        print(f"Count feedback ended at scale {mouse.count_scale_x:.3f}, coast lag "
+              f"{1e3 * mouse.creep_lag_s:.0f} ms (creep) / {1e3 * mouse.stop_lag_s:.0f} ms (stop)")
     if capture is not None:
         meta["video"] = {
             name: {k: info.get(k) for k in ("device", "frames", "fps", "max_gap_ms")}
