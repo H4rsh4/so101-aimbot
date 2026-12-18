@@ -158,6 +158,11 @@ class MouseController:
         # so what matters is that the mouse has stopped.
         self.count_settle = str(feedback.get("settle", "joints"))
         self.count_settle_min_s = float(feedback.get("settle_min_s", 0.03))
+        # After a click, wait up to click_wait_down_s for the mouse to report
+        # the button press, then click_after_down_s more, before moving.
+        self.click_wait_down_s = float(feedback.get("click_wait_down_s", 0.15))
+        self.last_click_seen: bool | None = None
+        self.click_after_down_s = float(feedback.get("click_after_down_s", 0.005))
         self.creep_max_mm = float(feedback.get("max_creep_mm", 12.0))
         # How long the mouse keeps going after the commands stop, as a time at
         # the speed it had: during a creep, and when a full-speed slide is
@@ -181,6 +186,11 @@ class MouseController:
         self.last_slide_mm = (0.0, 0.0)
         # Sideways travel added to the most recent move_mouse_mm (signed, mm).
         self.last_lateral_extra_mm = 0.0
+        # Gripper resting position between clicks (None: open). Closer to the
+        # button's press point makes the press reach the mouse sooner.
+        grip = dict(self.config.get("gripper") or {})
+        self.gripper_ready = float(grip["ready"]) if grip.get("ready") is not None else None
+        self.gripper_closed = float(grip.get("closed", 0.5))
         self.virtual_click = bool(self.config.get("virtual_click", False))
         self._virtual_mouse: Any | None = None
         if self.virtual_click:
@@ -198,6 +208,8 @@ class MouseController:
             self.counter = RawMouseCounter(self.count_device)
             self.counter.start()
             self._owns_counter = True
+        if self.gripper_ready is not None and self.counter is not None and not self.arm.dry_run:
+            self.arm.set_gripper(self.gripper_ready, wait=False)
 
     def disconnect(self) -> None:
         """Stop the raw mouse reader (the arm is disconnected separately)."""
@@ -753,7 +765,49 @@ class MouseController:
             if on_pressed is not None:
                 on_pressed()
             return
+        started = time.perf_counter()
+        if (self.gripper_ready is not None and not self.arm.dry_run
+                and hasattr(self.counter, "last_down_t")):
+            self._click_on_button(started, on_pressed)
+            return
         self.arm.click(on_pressed=on_pressed)
+        buttons = getattr(self.counter, "buttons", None)
+        if buttons is None or self.arm.dry_run:
+            return
+        # The gripper's press reaches the button 15-32 ms after on_pressed,
+        # about when arm.click returns (20261218_074954). Do not let the next
+        # slide start before the mouse has reported the press: a press that
+        # lands while the mouse is moving is a shot off the target.
+        deadline = time.perf_counter() + self.click_wait_down_s
+        while time.perf_counter() < deadline:
+            if any(t >= started and e > 0 for t, e in buttons()[-4:]):
+                time.sleep(self.click_after_down_s)
+                return
+            time.sleep(0.002)
+
+    def _click_on_button(self, started: float, on_pressed: Callable[[], None] | None) -> None:
+        """Close from the ready position until the mouse reports the press, then reopen.
+
+        Click benchmark 2026-12-18 (outputs/click_bench/20261218_075856): from
+        ready 1.65 the press came 57 ms after the command (77 ms from open
+        3.0), the release ~65 ms after the press, no double or false presses,
+        none while sliding at rest. ``on_pressed`` runs when the press really
+        happened; the gripper reopens to ready without waiting for the release
+        (a shot fires on the press).
+        """
+        counter = self.counter
+        self.arm.set_gripper(self.gripper_closed, wait=False)
+        deadline = started + self.click_wait_down_s
+        while counter.last_down_t <= started and time.perf_counter() < deadline:
+            time.sleep(0.001)
+        if counter.last_down_t <= started:
+            self.last_click_seen = False  # no press reported in time
+        else:
+            self.last_click_seen = True
+        if on_pressed is not None:
+            on_pressed()
+        self.arm.set_gripper(self.gripper_ready, wait=False)
+        time.sleep(self.click_after_down_s)
 
     def _move_to(
         self,

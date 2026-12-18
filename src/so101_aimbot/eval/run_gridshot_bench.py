@@ -299,7 +299,7 @@ def main() -> None:
     recorder.write_csvs(run_dir, until_s=duration_s)
     counter = getattr(mouse, "counter", None) or getattr(mouse, "last_counter", None)
     if counter is not None and hasattr(counter, "history"):
-        # The arm mouse's raw counts, on the perf_counter
+        # The arm mouse's raw counts and button events, on the perf_counter
         # clock the frame and click logs use (eval/miss_check.py).
         import csv as _csv
 
@@ -307,6 +307,10 @@ def main() -> None:
             writer = _csv.writer(handle)
             writer.writerow(["t_pc", "x", "y"])
             writer.writerows(counter.history())
+        with (run_dir / "buttons.csv").open("w", newline="", encoding="utf-8") as handle:
+            writer = _csv.writer(handle)
+            writer.writerow(["t_pc", "left"])
+            writer.writerows(counter.buttons())
     meta: dict[str, Any] = {
         "run_id": run_id,
         "started": started.isoformat(timespec="seconds"),

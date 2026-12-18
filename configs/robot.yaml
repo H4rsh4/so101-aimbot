@@ -170,6 +170,13 @@ gripper:
   open: 3.0
   closed: 0.5
   click_hold_s: 0.0
+  # Resting position between clicks when the arm mouse is read (count_feedback):
+  # close until the mouse reports the press, reopen to here. The button presses
+  # at ~1.0 and releases at ~1.4 (pixi run click-bench). From 1.65 the press
+  # came 57 ms after the command against 77 ms from open, with no double or
+  # false presses, none while sliding. Commanding 0.0 instead of 0.5 did not
+  # press faster.
+  ready: 1.7
 pid:
   enabled: false
   arm:

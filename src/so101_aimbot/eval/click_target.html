@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SO101 Click Benchmark</title>
+<style>
+body{margin:0;color:#eef3f9;background:#07111a;font:18px/1.5 system-ui;text-align:center;display:grid;place-content:center;min-height:100vh}
+h1{font-size:clamp(22px,3vw,42px);margin:0}
+canvas{background:#101f2a;width:min(90vw,110vh);margin:24px 0}
+p{max-width:80vw;margin:8px auto}strong{color:#86ead8}
+</style>
+</head>
+<body>
+<h1>SO-101 · Click benchmark</h1>
+<p id="status">Waiting for the benchmark to take the pointer. Keep clear of the arm.</p>
+<canvas width="1440" height="810" aria-label="Field that absorbs the arm's clicks"></canvas>
+<p><strong>Escape stops the benchmark.</strong> Leave all mice and touchpads untouched.</p>
+<script>
+// Clicks made under pointer lock land here and nowhere else. Every button
+// event is recorded so the benchmark can cross-check the raw input it reads.
+const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d')
+const label=document.querySelector('#status')
+const bench={state:'waiting',events:[],downs:0,ups:0}
+window.bench=bench
+function draw(){
+  ctx.fillStyle='#101f2a'; ctx.fillRect(0,0,1440,810)
+  ctx.fillStyle='#f5f7fa'; ctx.fillRect(719,392,2,26); ctx.fillRect(707,404,26,2)
+  ctx.font='28px system-ui'; ctx.fillText(`presses ${bench.downs}   releases ${bench.ups}`,600,500)
+}
+draw()
+function stop(){bench.state='stopped'; label.textContent='Stopped. Keep clear until the arm disconnects.'}
+canvas.addEventListener('click',async()=>{
+  if(bench.state!=='waiting')return
+  bench.state='locking'
+  try{await canvas.requestPointerLock({unadjustedMovement:true})}catch{stop()}
+})
+document.addEventListener('keydown',e=>{if(e.key==='Escape')stop()})
+document.addEventListener('pointerlockerror',stop)
+document.addEventListener('pointerlockchange',()=>{
+  if(document.pointerLockElement===canvas&&bench.state==='locking'){bench.state='locked';label.textContent='Benchmark running. Stay clear.';return}
+  if(document.pointerLockElement!==canvas&&bench.state==='locked')stop()
+})
+window.addEventListener('blur',()=>{if(bench.state==='locked')stop()})
+document.addEventListener('mousedown',e=>{if(bench.state!=='locked')return;bench.downs++;bench.events.push([performance.now(),1,e.button]);draw()})
+document.addEventListener('mouseup',e=>{if(bench.state!=='locked')return;bench.ups++;bench.events.push([performance.now(),-1,e.button]);draw()})
+</script>
+</body>
+</html>
