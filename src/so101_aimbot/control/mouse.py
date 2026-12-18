@@ -100,6 +100,15 @@ class MouseController:
         # on the counts.
         feedback = dict(self.config.get("count_feedback") or {})
         self.count_device = str(feedback.get("device", "")) if feedback.get("enabled", True) else ""
+        # What the counts are used for: steering each slide with a creep
+        # (slow on this arm), and checking the click and planning corrections
+        # in the pipeline instead of waiting for a screen frame.
+        self.count_creep = bool(feedback.get("creep", True))
+        self.count_verify_enabled = bool(feedback.get("verify", False))
+        self.count_verify_radius_ratio = float(feedback.get("verify_radius_ratio", 0.6))
+        self.count_verify_latency_s = float(feedback.get("verify_latency_s", 0.04))
+        # Longer moves (target offset in the plan frame) are checked on the screen.
+        self.count_verify_max_mm = float(feedback.get("verify_max_mm", 25.0))
         self.counts_per_mm = float(feedback.get("counts_per_inch", 800.0)) / 25.4
         # Game millimetres per sensor millimetre, sideways and forward. The
         # sideways one is refined from the screen after every move.
@@ -264,7 +273,7 @@ class MouseController:
             return
 
         requested = forward_mm, left_mm
-        use_counts = (self.counter is not None
+        use_counts = (self.counter is not None and self.count_creep
                       and max(abs(forward_mm), abs(left_mm)) > self.creep_tolerance_mm)
         plan = requested
         if use_counts:
@@ -320,6 +329,27 @@ class MouseController:
 
     # ------------------------------------------------------------ count feedback
 
+    @property
+    def count_verify(self) -> bool:
+        """True when the pipeline may check clicks and plan corrections from the counts."""
+        return self.counter is not None and self.count_verify_enabled
+
+    def count_reference(self, t: float) -> tuple[int, int]:
+        """Raw count totals at perf_counter time ``t`` (now, if the reader keeps no history)."""
+        at = getattr(self.counter, "counts_at", None)
+        if at is not None:
+            return at(t)
+        x, y, _ = self.counter.read()
+        return x, y
+
+    def counted_view_mm(self, reference: tuple[int, int]) -> tuple[float, float]:
+        """Game millimetres the mouse has moved since ``reference``, screen right and down positive."""
+        x, y, _ = self.counter.read()
+        return (
+            (x - reference[0]) * self.count_scale_x / self.counts_per_mm,
+            (y - reference[1]) * self.count_scale_y / self.counts_per_mm,
+        )
+
     def _counted_mm(self, since: tuple[int, int, float]) -> tuple[float, float]:
         """Game millimetres (forward, left) the mouse has reported since ``since``."""
         x, y, _ = self.counter.read()
@@ -373,7 +403,7 @@ class MouseController:
             self.forward_slack.observe(slid[0])
         if self.slack is not None:
             self.slack.observe(slid[1])
-        crept, creep_s = self._creep(since, want)
+        crept, creep_s = self._creep(since, want) if self.count_creep else ((0.0, 0.0), 0.0)
         x, y, _ = self.counter.read()
         dx, dy = x - since[0], y - since[1]
         self._view_pending = (dx, dy)

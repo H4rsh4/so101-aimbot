@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import numpy as np
 import pytest
 
@@ -368,3 +370,148 @@ def test_shared_state_keeps_only_recent_detections() -> None:
 
     assert shared.detection_for(1) is None
     assert shared.detection_for(SharedState.RECENT_DETECTIONS + 10) is empty
+
+
+class CountingMouse(FakeMouse):
+    """A fake mouse whose counts report ``gain`` times each move, in screen millimetres."""
+
+    count_verify = True
+    count_verify_radius_ratio = 0.6
+    count_verify_latency_s = 0.0
+
+    def __init__(self, gain: float) -> None:
+        super().__init__()
+        self.gain = gain
+        self.view = [0.0, 0.0]
+        self.history: list[tuple[float, tuple[float, float]]] = []
+
+    def move_mouse_mm(self, forward_mm: float, left_mm: float) -> None:
+        super().move_mouse_mm(forward_mm, left_mm)
+        self.view[0] += -left_mm * self.gain
+        self.view[1] += -forward_mm * self.gain
+        self.history.append((time.perf_counter(), tuple(self.view)))
+
+    def count_reference(self, t: float) -> tuple[float, float]:
+        earlier = [view for when, view in self.history if when <= t]
+        return earlier[-1] if earlier else (0.0, 0.0)
+
+    def counted_view_mm(self, ref: tuple[float, float]) -> tuple[float, float]:
+        return self.view[0] - ref[0], self.view[1] - ref[1]
+
+
+def _counting_worker(gain: float, later: list[Snapshot]) -> tuple[CountingMouse, ControlWorker]:
+    mouse = CountingMouse(gain)
+    pipeline = Pipeline(
+        mouse=mouse,  # type: ignore[arg-type]
+        perception_config={"max_corrections": 2, "frame_delay_s": 0.0, "click_radius_ratio": 0.8},
+        robot_config={},
+        actuate=True,
+    )
+    worker = ControlWorker(pipeline)
+    frame = np.zeros((8, 8, 3), dtype=np.uint8)
+    target = Target(200.0, 100.0, radius_px=20.0)
+    first = Snapshot(seq=1, captured_at=1.0, frame=frame, on_target=False,
+                     perception=PerceptionResult(targets=[target], cursor=CursorState(100.0, 100.0), selected=target))
+    snapshots = iter([first, *later])
+    looked: list[int] = []
+
+    def look(*, allow_quick: bool) -> Snapshot | None:
+        snap = next(snapshots, None)
+        looked.append(snap.seq if snap else -1)
+        worker._last_snap = snap
+        return snap
+
+    worker._look = look  # type: ignore[method-assign]
+    worker.looked = looked  # type: ignore[attr-defined]
+    return mouse, worker
+
+
+def test_counts_on_target_click_without_waiting_for_a_frame() -> None:
+    mouse, worker = _counting_worker(1.0, [])
+    worker._step()
+    assert [e[0] for e in mouse.events] == ["move", "click"]
+    assert worker.stats.count_clicks == 1 and worker.looked == [1]  # type: ignore[attr-defined]
+
+
+def test_counts_short_of_target_correct_from_the_counts() -> None:
+    mouse, worker = _counting_worker(0.8, [])
+    worker._step()
+    assert [e[0] for e in mouse.events] == ["move", "move", "click"]
+    want, _ = pixel_delta_to_mouse_mm(100.0, 0.0)
+    # The correction asks for what the counts say is left: 20% of the move.
+    assert -mouse.events[1][2] == pytest.approx(0.2 * want, rel=1e-6)
+    assert worker.stats.count_clicks == 1 and worker.looked == [1]  # type: ignore[attr-defined]
+
+
+def test_dead_counts_hand_the_target_to_the_screen() -> None:
+    frame = np.zeros((8, 8, 3), dtype=np.uint8)
+    on_target = Snapshot(seq=2, captured_at=2.0, frame=frame, on_target=True, perception=None)
+    mouse, worker = _counting_worker(0.0, [on_target])
+    worker._step()
+    assert [e[0] for e in mouse.events] == ["move", "click"]
+    assert worker.stats.count_clicks == 0 and worker.looked == [1, 2]  # type: ignore[attr-defined]
+
+
+def test_next_target_comes_from_the_same_frame_after_a_count_click() -> None:
+    mouse = CountingMouse(1.0)
+    pipeline = Pipeline(
+        mouse=mouse,  # type: ignore[arg-type]
+        perception_config={"max_corrections": 2, "frame_delay_s": 0.0, "frame_chain": 1},
+        robot_config={},
+        actuate=True,
+    )
+    worker = ControlWorker(pipeline)
+    frame = np.zeros((8, 8, 3), dtype=np.uint8)
+    near, far = Target(200.0, 100.0, radius_px=20.0), Target(100.0, 300.0, radius_px=20.0)
+    first = Snapshot(seq=1, captured_at=1.0, frame=frame, on_target=False,
+                     perception=PerceptionResult(targets=[near, far], cursor=CursorState(100.0, 100.0), selected=near))
+    looks = iter([first])
+
+    def look(*, allow_quick: bool) -> Snapshot | None:
+        snap = next(looks, None)
+        worker._last_snap = snap
+        return snap
+
+    worker._look = look  # type: ignore[method-assign]
+    worker._step()
+    worker._step()
+    moves = [e for e in mouse.events if e[0] == "move"]
+    assert [e[0] for e in mouse.events] == ["move", "click", "move", "click"]
+    # The second move is the second target's offset in the frame less the
+    # counted travel to the first (perspective makes it not a pixel difference).
+    far_mm, near_mm = pixel_delta_to_mouse_mm(0.0, 200.0), pixel_delta_to_mouse_mm(100.0, 0.0)
+    want = (far_mm[0] - near_mm[0], far_mm[1] - near_mm[1])
+    assert (-moves[1][2], -moves[1][1]) == pytest.approx(want, rel=1e-6)
+    assert worker.stats.count_clicks == 2 and worker.stats.frame_chained == 1
+    worker._step()  # the frame's targets are used up: look again (none left here)
+    assert len(mouse.events) == 4
+
+
+def test_same_frame_targets_far_out_in_the_old_frame_need_a_fresh_look() -> None:
+    mouse = CountingMouse(1.0)
+    mouse.count_verify_max_mm = 25.0  # type: ignore[attr-defined]
+    pipeline = Pipeline(
+        mouse=mouse,  # type: ignore[arg-type]
+        perception_config={"max_corrections": 2, "frame_delay_s": 0.0, "frame_chain": 2},
+        robot_config={},
+        actuate=True,
+    )
+    worker = ControlWorker(pipeline)
+    frame = np.zeros((8, 8, 3), dtype=np.uint8)
+    # After clicking the near one, the far one is only ~500 px (~23 mm) away,
+    # but in the frame it was ~600 px (~26 mm) out, where errors are larger.
+    near, far = Target(200.0, 100.0, radius_px=20.0), Target(700.0, 100.0, radius_px=20.0)
+    first = Snapshot(seq=1, captured_at=1.0, frame=frame, on_target=False,
+                     perception=PerceptionResult(targets=[near, far], cursor=CursorState(100.0, 100.0), selected=near))
+    looks = iter([first])
+
+    def look(*, allow_quick: bool) -> Snapshot | None:
+        snap = next(looks, None)
+        worker._last_snap = snap
+        return snap
+
+    worker._look = look  # type: ignore[method-assign]
+    worker._step()
+    worker._step()
+    assert [e[0] for e in mouse.events] == ["move", "click"]
+    assert worker.stats.frame_chained == 0

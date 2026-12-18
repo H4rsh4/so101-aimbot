@@ -42,8 +42,29 @@ click_within_px: 10.0
 # screen calibrates game mm per counted mm sideways (scale_x). Remove this block, or pass --no-counts to
 # pixi run play, to go back to screen-only corrections.
 # List the mice Windows sees: pixi run python -m so101_aimbot.control.raw_mouse
+# The creep is off by default: on the arm (2026-12-18) creeping moves landed
+# within ~0.7 mm on both axes and corrections halved, but each creep first
+# winds up 2-5 mm of slack against static friction (median 181 ms per move),
+# so rounds were slower: 3,400 and 3,500 against 3,800 / 4,000 screen-only
+# (20261218_011043, 011601, 003819, 011731).
+# verify: after the first move the pipeline checks the click and plans any
+# correction from the counts (target offset in the plan frame minus counted
+# travel since that frame was shown) instead of waiting for a fresh frame;
+# a click needs the rest inside verify_radius_ratio of the target radius.
+# creep: also steer each slide on the counts (pixi run play --counts).
 count_feedback:
   enabled: true
+  creep: false
+  verify: true
+  # 0.6 (012513): 38 count clicks, 0 misses, none past 0.59 r. 0.75 (012913,
+  # 013206) and 0.65 (013501): 0, 3 and 1 misses.
+  verify_radius_ratio: 0.6
+  # Moves longer than this (target offset in the plan frame) are checked on
+  # the screen: scale and perspective errors grow with distance. At 35 mm
+  # every round had misses (015606-015924: 1, 1, 1, 2); at 25 mm the three
+  # rounds before had none.
+  verify_max_mm: 25.0
+  verify_latency_s: 0.04
   device: VID_1038&PID_183A
   counts_per_inch: 800
   creep_mm_s: 150.0

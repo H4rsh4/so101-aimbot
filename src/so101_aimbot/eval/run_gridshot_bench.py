@@ -44,7 +44,7 @@ from so101_aimbot.pipeline import Pipeline
 # Config values that change benchmark results; saved with each run.
 TRACKED_PERCEPTION_KEYS = [
     "frame_delay_s", "max_corrections", "stable_tol_px", "max_stable_frames",
-    "respawn_wait_s", "click_radius_ratio", "detect_scale", "cursor_mode",
+    "respawn_wait_s", "click_radius_ratio", "detect_scale", "cursor_mode", "frame_chain",
 ]
 TRACKED_ROBOT_KEYS = [
     "click_within_px", "short_move_px", "short_move_gain", "motion", "virtual_click",
@@ -87,6 +87,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--yes", action="store_true",
                         help="Start without waiting for Enter (the arm homes and the game "
                              "opens straight away).")
+    parser.add_argument("--robot", action="append", default=[], metavar="KEY=VALUE",
+                        help="Override configs/robot.yaml for this round, e.g. "
+                             "count_feedback.verify_radius_ratio=0.7.")
+    parser.add_argument("--perception", action="append", default=[], metavar="KEY=VALUE",
+                        help="Override configs/perception.yaml for this round.")
     counts = parser.add_mutually_exclusive_group()
     counts.add_argument("--counts", action="store_true",
                         help="Also steer each slide on the arm mouse's own counts with a creep "
@@ -128,8 +133,12 @@ def main() -> None:
     run_dir = args.output_dir.resolve() / run_id
     web = args.game == "aimcrane"
 
-    perception_config = load_config("perception")
-    robot_config = load_config("robot")
+    from so101_aimbot.sim.run import apply_overrides
+
+    perception_config = apply_overrides(dict(load_config("perception")), args.perception)
+    robot_config = apply_overrides(dict(load_config("robot")), args.robot)
+    if args.robot or args.perception:
+        print(f"Overrides: {', '.join(args.robot + args.perception)}")
     if args.smooth:
         robot_config = smooth_robot_config(robot_config)
     if args.no_counts:

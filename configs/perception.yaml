@@ -80,3 +80,8 @@ max_stable_frames: 4
 # After a click, wait up to this long for the replacement target to appear
 # (target count back to its pre-click value) before choosing the nearest one.
 respawn_wait_s: 0.1
+# With count feedback (verify in configs/robot.yaml), after a click decided on
+# the counts take up to this many more targets from the same frame, steered
+# by the counts, before looking again: Gridshot's spheres stay put, so the
+# other two are still where that frame showed them. 0 always looks again.
+frame_chain: 2

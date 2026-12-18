@@ -34,7 +34,7 @@ from so101_aimbot.perception.detect import (
 )
 from so101_aimbot.perception.preprocess import find_game_corners, warp_game_region
 from so101_aimbot.perception.select import select_nearest_target
-from so101_aimbot.planning.calibrate import pixel_delta_to_mouse_mm
+from so101_aimbot.planning.calibrate import current_calibration, pixel_delta_to_mouse_mm
 from so101_aimbot.planning.trajectory import plan_mouse_command
 from so101_aimbot.async_log import AsyncLogger
 from so101_aimbot.eval.events import BenchEventCallback
@@ -85,6 +85,10 @@ class RunStats:
     started_at: float = dataclasses.field(default_factory=time.perf_counter)
     clicks: int = 0
     center_clicks: int = 0
+    # Clicks decided on the arm mouse's counts instead of a fresh frame, and
+    # targets taken from an earlier frame without a new look.
+    count_clicks: int = 0
+    frame_chained: int = 0
     moves: int = 0
     aborted: int = 0
     suspect_misclicks: int = 0
@@ -113,6 +117,7 @@ class RunStats:
         return (
             f"[stats] {elapsed:.1f}s  clicks={self.clicks} "
             f"({self.clicks / max(elapsed, 1e-9):.2f}/s{c2c}, center={self.center_clicks}, "
+            f"on counts={self.count_clicks}, same frame={self.frame_chained}, "
             f"aborted={self.aborted}, suspect misses={self.suspect_misclicks})  "
             f"moves={self.moves} ({self.moves / max(self.clicks, 1):.2f}/click)  "
             f"avg per move: frame age={1e3 * self.latency_s / moves:.0f}ms "
@@ -508,6 +513,11 @@ class ControlWorker(threading.Thread):
         # (target index, sideways mm still needed) when the last slide began,
         # so the next frame of the same target shows how far it really went.
         self._observe_from: tuple[int, float] | None = None
+        # The most recent snapshot a look returned: the frame a plan is made from.
+        self._last_snap: Snapshot | None = None
+        # After a click on the counts: the plan frame, its count reference, the
+        # targets already taken from it and how many more may be.
+        self._chain: dict[str, Any] | None = None
         self.stats = RunStats()
         self._target = _TargetTimer()
 
@@ -523,6 +533,8 @@ class ControlWorker(threading.Thread):
             self.pipeline.log(self.stats.summary())
 
     def _step(self) -> None:
+        if self._chain is not None and self._step_from_frame():
+            return
         # Right after a click the hit sphere can still be on screen, so the
         # quick center check would click it again.
         snap = self._look(allow_quick=not self._just_clicked)
@@ -542,6 +554,7 @@ class ControlWorker(threading.Thread):
             if perception is None:
                 return
 
+        plan_snap = self._last_snap or snap
         command = self._plan(perception)
         if command is None:
             return
@@ -550,6 +563,16 @@ class ControlWorker(threading.Thread):
             return
         self._move(command, perception, snap, label="target")
 
+        # With the arm mouse's counts, check the click and plan corrections
+        # from what the mouse reported instead of waiting for a fresh frame.
+        if getattr(self.pipeline.mouse, "count_verify", False):
+            if self._verify_on_counts(perception, plan_snap):
+                return
+
+        self._screen_corrections()
+
+    def _screen_corrections(self) -> None:
+        """Correct from fresh frames until on target, or abort after ``max_corrections``."""
         # Always verify on a fresh post-move frame before clicking. Never click
         # blindly after exhausting corrections.
         for attempt in range(self.max_corrections + 1):
@@ -610,6 +633,7 @@ class ControlWorker(threading.Thread):
                 return None
         self._target.wait_s += time.perf_counter() - wait_started
         self._min_seq = snap.seq + 1
+        self._last_snap = snap
         if snap.perception is not None and not self._just_clicked:
             self._target_count = len(snap.perception.targets)
         return snap
@@ -779,7 +803,137 @@ class ControlWorker(threading.Thread):
         self._target.plan_s += time.perf_counter() - started
         return command
 
-    def _click(self, reason: str, snap: Snapshot) -> None:
+    def _verify_on_counts(self, perception: PerceptionResult, plan_snap: Snapshot) -> bool:
+        """Click or correct from the counts after the first move. False hands the target to the screen.
+
+        The target is still, so what is left to go is its offset in the plan
+        frame minus the travel the mouse has reported since that frame was
+        shown (capture time less the display latency). A click needs the
+        rest inside ``verify_radius_ratio`` of the target radius, tighter
+        than the screen's gate because nothing checks the counts' scale.
+        After a click on the counts, the next target may come from the same
+        frame (see ``_step_from_frame``).
+        """
+        mouse = self.pipeline.mouse
+        cursor, target = perception.cursor, perception.selected
+        assert cursor is not None and target is not None
+        ref = mouse.count_reference(plan_snap.captured_at - mouse.count_verify_latency_s)
+        want = pixel_delta_to_mouse_mm(target.x - cursor.x, target.y - cursor.y)
+        clicked = self._finish_on_counts(want, ref, target.radius_px, cursor, plan_snap,
+                                         offset_px=(target.x - cursor.x, target.y - cursor.y))
+        if clicked:
+            chain = self.pipeline.perception_config.get("frame_chain", 0)
+            self._chain = {"perception": perception, "snap": plan_snap, "ref": ref,
+                           "used": [target], "left": int(chain)}
+        return clicked
+
+    def _step_from_frame(self) -> bool:
+        """Go for another target from the last plan frame, steered by the counts.
+
+        Gridshot keeps three targets up and they stay put, so the other two
+        in the frame the last target was planned from are still there; their
+        offsets now are their offsets then minus the counted travel since.
+        This skips the post-click look and respawn wait. True when handled.
+        """
+        chain, self._chain = self._chain, None
+        if chain is None or chain["left"] <= 0:
+            return False
+        mouse = self.pipeline.mouse
+        perception, ref, plan_snap = chain["perception"], chain["ref"], chain["snap"]
+        cursor = perception.cursor
+        got = mouse.counted_view_mm(ref)
+        px_per_mm = current_calibration().px_per_mm_x
+        best = None
+        for t in perception.targets:
+            if any(t is u for u in chain["used"]):
+                continue
+            want = pixel_delta_to_mouse_mm(t.x - cursor.x, t.y - cursor.y)
+            rest = math.hypot(want[0] - got[0], want[1] - got[1])
+            if rest * px_per_mm <= 1.5 * t.radius_px:
+                continue  # under the crosshair now: the sphere just hit
+            if math.hypot(*want) > getattr(mouse, "count_verify_max_mm", math.inf):
+                # Far from the centre of the frame it was seen in: scale and
+                # perspective errors there are too large to click on counts.
+                # (Checking the remaining move instead let targets 33-40 mm
+                # out of an old frame through.)
+                continue
+            if best is None or rest < best[0]:
+                best = (rest, t, want)
+        if best is None:
+            return False
+        _, target, want = best
+        self._just_clicked = False
+        self.stats.frame_chained += 1
+        clicked = self._finish_on_counts(want, ref, target.radius_px, cursor, plan_snap,
+                                         label="target (same frame)",
+                                         offset_px=(target.x - cursor.x, target.y - cursor.y))
+        if clicked:
+            chain["used"].append(target)
+            chain["left"] -= 1
+            self._chain = chain
+            return True
+        # Off target after the corrections: hand it to the screen as usual.
+        self._screen_corrections()
+        return True
+
+    def _finish_on_counts(
+        self,
+        want: tuple[float, float],
+        ref: tuple[int, int],
+        radius_px: float,
+        cursor: CursorState,
+        plan_snap: Snapshot,
+        *,
+        label: str | None = None,
+        offset_px: tuple[float, float] = (0.0, 0.0),
+    ) -> bool:
+        """Move (if ``label``), then click or correct on the counts until the rest is inside the gate.
+
+        ``offset_px`` is where the target sat in the plan frame. Off centre a
+        sphere looks bigger than it will under the crosshair (by up to
+        1/cos^2 of its angle), so the radius is scaled back for the gate.
+        """
+        mouse = self.pipeline.mouse
+        cal = current_calibration()
+        angle = math.atan(math.hypot(*offset_px) / cal.focal_px) if cal.focal_px else 0.0
+        centred_radius_px = radius_px * math.cos(angle) ** 2
+        gate_mm = mouse.count_verify_radius_ratio * centred_radius_px / cal.px_per_mm_x
+        if math.hypot(*want) > getattr(mouse, "count_verify_max_mm", math.inf):
+            return False  # a long move: small scale errors add up, so check on screen
+        moves = self.max_corrections + (1 if label else 0)
+        wait_quiet = getattr(mouse, "wait_counts_quiet", None)
+        for attempt in range(moves + 1):
+            if wait_quiet is not None and (attempt > 0 or not label):
+                # Decide only once the mouse is still: a correction planned
+                # while it is still coasting overshoots (20261218_015306:
+                # 2.77 moves per target when corrections skipped this wait).
+                wait_quiet()
+            got = mouse.counted_view_mm(ref)
+            rest = (want[0] - got[0], want[1] - got[1])
+            if attempt == 0 and label is None and math.hypot(*want) > 3.0 and math.hypot(*got) < 0.2 * math.hypot(*want):
+                self.pipeline.log("  counts barely moved: checking on screen")
+                return False
+            clickable = math.hypot(*rest) <= gate_mm and not (attempt == 0 and label)
+            rest_px = (rest[0] * cal.px_per_mm_x, rest[1] * cal.px_per_mm_y)
+            if clickable:
+                self.stats.count_clicks += 1
+                self._click("counted on target", plan_snap, final_px=rest_px)
+                return True
+            if attempt >= moves:
+                self.pipeline.log("  counts still off target: checking on screen")
+                return False
+            # A frame as the counts see it, for the move log.
+            seen = Target(cursor.x + rest_px[0], cursor.y + rest_px[1], radius_px=radius_px)
+            self._move(
+                MouseCommand(dx=rest[0], dy=rest[1]),
+                PerceptionResult(targets=[seen], cursor=cursor, selected=seen),
+                plan_snap,
+                label=label if (attempt == 0 and label) else "  count-correct",
+                observe=False,
+            )
+        return False
+
+    def _click(self, reason: str, snap: Snapshot, *, final_px: tuple[float, float] | None = None) -> None:
         click_started = time.perf_counter()
         self.pipeline.execute(
             MouseCommand(dx=0.0, dy=0.0, click=True),
@@ -790,10 +944,13 @@ class ControlWorker(threading.Thread):
         self.stats.record_click(now)
         if reason == "center on target":
             self.stats.center_clicks += 1
-        self._finish_target("hit", reason=reason, snap=snap)
+        self._finish_target("hit", reason=reason, snap=snap, final_px=final_px)
         self.pipeline.log(f"click ({reason})")
 
-    def _finish_target(self, outcome: str, *, reason: str = "", snap: Snapshot) -> None:
+    def _finish_target(
+        self, outcome: str, *, reason: str = "", snap: Snapshot,
+        final_px: tuple[float, float] | None = None,
+    ) -> None:
         """Report the finished target's time budget and start timing the next.
 
         ``snap`` is the frame the click (or abort) was decided on. Its offset
@@ -806,13 +963,18 @@ class ControlWorker(threading.Thread):
         now = time.perf_counter()
         cycle_s = now - rec.started_at
         accounted = rec.wait_s + rec.plan_s + rec.motion_s + rec.settle_s + rec.click_s
-        final = snap.perception or self.pipeline.shared.detection_for(snap.seq)
         final_dx = final_dy = None
-        if final is not None:
-            self._observe(final)
-        if final is not None and final.cursor is not None and final.selected is not None:
-            final_dx = final.selected.x - final.cursor.x
-            final_dy = final.selected.y - final.cursor.y
+        if final_px is not None:
+            # Clicked on the counts: the residual is what they left, in pixels.
+            final_dx, final_dy = final_px
+            self._observe_from = None
+        else:
+            final = snap.perception or self.pipeline.shared.detection_for(snap.seq)
+            if final is not None:
+                self._observe(final)
+            if final is not None and final.cursor is not None and final.selected is not None:
+                final_dx = final.selected.x - final.cursor.x
+                final_dy = final.selected.y - final.cursor.y
         self.pipeline.emit_bench_event(
             "target",
             target_id=rec.index,

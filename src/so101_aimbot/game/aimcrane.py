@@ -226,13 +226,19 @@ class AimCraneSession:
         assert self.canvas is not None
         self.page.get_by_role("button", name="Start").click()
         time.sleep(0.3)
-        vm.bring_window_to_front(TITLE)
-        vm.click_at(*self.canvas.center)
-        deadline = time.perf_counter() + 2.0
-        while time.perf_counter() < deadline:
-            if self.locked() and vm.cursor_hidden():
-                return
-            time.sleep(0.05)
+        # The lock click sometimes goes unanswered (about 1 start in 4 on
+        # 2026-12-18), so click again, but only while the page is not locked:
+        # a click on a locked game is a shot.
+        for _ in range(3):
+            vm.bring_window_to_front(TITLE)
+            vm.click_at(*self.canvas.center)
+            deadline = time.perf_counter() + 1.5
+            while time.perf_counter() < deadline:
+                if self.locked() and vm.cursor_hidden():
+                    return
+                time.sleep(0.05)
+            if self.locked():
+                break
         raise RuntimeError("The game did not take pointer lock")
 
     # ------------------------------------------------------------------ state
