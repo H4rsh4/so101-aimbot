@@ -30,6 +30,20 @@ click_within_px: 10.0
 # long slides overshoot).
 # The older fixed allowance (lateral_deadband_mm: {same, reverse}) still works
 # when lateral_slack is removed; the two cannot be combined.
+# Direction-aware response model (control/response.py): per class (first
+# move or correction, axis, direction, continuing or reversing) the travel the
+# mouse delivers is a line in the slide sent; the slide for a wanted travel
+# comes from that line, which is refined online from the counts (recursive
+# least squares, forgetting factor below). Replaces the slack models' command
+# when enabled. Seeded from the sens 4 rounds of 2026-12-18; held out per
+# round, its line predicted corrections within 0.87 mm against 1.08 mm landing
+# error, first moves 1.36 against 1.59.
+response_model:
+  enabled: true
+  init: configs/response_model.json
+  forgetting: 0.97
+  k_var: 0.02
+  c_var: 0.5
 # Count feedback: the arm's mouse is also read directly (Windows Raw Input,
 # this device only), so each move knows how far the mouse really went. The
 # main slide aims approach_short_mm short on each axis and stops early if the

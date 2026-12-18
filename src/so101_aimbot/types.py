@@ -41,6 +41,8 @@ class MouseCommand:
     dx: float
     dy: float
     click: bool = False
+    # A correction toward the same target (not its first move).
+    correction: bool = False
 
 
 @dataclass(slots=True)

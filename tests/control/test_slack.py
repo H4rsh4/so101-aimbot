@@ -25,7 +25,7 @@ class Play:
 
 
 def _mouse(**slack: float) -> MouseController:
-    cfg = {**load_config("robot"), "lateral_slack": slack, "forward_slack": None}
+    cfg = {**load_config("robot"), "lateral_slack": slack, "forward_slack": None, "response_model": None}
     mouse = MouseController(RecordingArm(cfg), config=cfg)
     mouse.connect()
     return mouse
@@ -166,7 +166,7 @@ def test_relaxation_is_learned_from_short_continuing_slides() -> None:
 
 def test_short_slides_use_the_faster_limits() -> None:
     def samples(scale: float) -> int:
-        cfg = {**load_config("robot"), "lateral_slack": None, "forward_slack": None}
+        cfg = {**load_config("robot"), "lateral_slack": None, "forward_slack": None, "response_model": None}
         cfg["motion"] = {**cfg["motion"], "short_deg": 2.0, "short_jerk_scale": scale, "short_accel_scale": scale}
         arm = RecordingArm(cfg)
         mouse = MouseController(arm, config=cfg)

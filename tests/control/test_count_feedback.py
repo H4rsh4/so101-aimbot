@@ -55,7 +55,7 @@ class SlackMouse:
 
 def _mouse(plant: SlackMouse, **feedback: object) -> MouseController:
     cfg = {**load_config("robot"), "dry_run": True, "port": None,
-           "lateral_slack": {"width_mm": 3.0, "gain": 1.0},
+           "lateral_slack": {"width_mm": 3.0, "gain": 1.0}, "response_model": None,
            "count_feedback": {"device": "test", "lag_s": 0.0, **feedback}}
     cfg["motion"] = {**cfg["motion"], "dt_s": 0.01}
     arm = ArmController(cfg)

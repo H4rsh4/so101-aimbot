@@ -355,7 +355,7 @@ class Pipeline:
         # negative. move_mouse_mm is synchronous and waits for the arm to settle.
         if abs(command.dx) > 1e-9 or abs(command.dy) > 1e-9:
             with timer.stage("move") if timer else nullcontext():
-                self.mouse.move_mouse_mm(-command.dy, -command.dx)
+                self.mouse.move_mouse_mm(-command.dy, -command.dx, correction=command.correction)
 
         # This is deliberately after the blocking move.
         if command.click:
@@ -675,7 +675,7 @@ class ControlWorker(threading.Thread):
         else:
             self._observe_from = None
         move_started = time.perf_counter()
-        self.pipeline.execute(MouseCommand(dx=command.dx, dy=command.dy))
+        self.pipeline.execute(MouseCommand(dx=command.dx, dy=command.dy, correction=self._target.moves > 0))
         move_s = time.perf_counter() - move_started
         shared = self.pipeline.shared
         shared.motion_done_at = time.perf_counter()

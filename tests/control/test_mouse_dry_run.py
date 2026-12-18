@@ -11,7 +11,7 @@ from so101_aimbot.control import ArmController, MouseController
 
 @pytest.fixture()
 def mouse() -> MouseController:
-    config = {**load_config("robot"), "dry_run": True, "port": None, "lateral_deadband_mm": {"same": 0.0, "reverse": 0.0}, "lateral_slack": {}, "forward_slack": None}
+    config = {**load_config("robot"), "dry_run": True, "port": None, "lateral_deadband_mm": {"same": 0.0, "reverse": 0.0}, "lateral_slack": {}, "forward_slack": None, "response_model": None}
     config["motion"] = {**config["motion"], "dt_s": 0.05}
     arm = ArmController(config)
     controller = MouseController(arm, config=config)
@@ -116,7 +116,7 @@ def test_virtual_click_uses_pynput_not_gripper(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config = {**load_config("robot"), "dry_run": True, "port": None, "virtual_click": True,
-              "lateral_deadband_mm": {"same": 0.0, "reverse": 0.0}, "lateral_slack": {}, "forward_slack": None}
+              "lateral_deadband_mm": {"same": 0.0, "reverse": 0.0}, "lateral_slack": {}, "forward_slack": None, "response_model": None}
     config["motion"] = {**config["motion"], "dt_s": 0.05}
     arm = ArmController(config)
     controller = MouseController(arm, config=config)
@@ -152,6 +152,7 @@ def test_lateral_deadband_lengthens_sideways_moves() -> None:
         "lateral_deadband_mm": {"same": 3.0, "reverse": 8.0},
         "lateral_slack": {},
         "forward_slack": None,
+        "response_model": None,
     }
     config["motion"] = {**config["motion"], "dt_s": 0.05}
     arm = ArmController(config)

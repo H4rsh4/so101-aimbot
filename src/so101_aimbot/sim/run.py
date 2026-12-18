@@ -311,6 +311,7 @@ def main(argv: list[str] | None = None) -> None:
         "lateral_deadband_mm": {"same": 0.0, "reverse": 0.0},
         "lateral_slack": {},
         "forward_slack": None,
+        "response_model": None,
         # The simulated arm's mouse is not a Windows device.
         "count_feedback": None,
     }

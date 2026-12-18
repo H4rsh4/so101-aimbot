@@ -10,6 +10,7 @@ import numpy as np
 
 from so101_aimbot.config import load_config
 from so101_aimbot.control.arm import ArmController
+from so101_aimbot.control.response import DirectionalResponse, class_key
 from so101_aimbot.control.slack import PlayAxis
 from so101_aimbot.planning.kinematics import So101Kinematics
 from so101_aimbot.planning.pad_geometry import (
@@ -105,6 +106,18 @@ class MouseController:
         self.forward_slack: PlayAxis | None = (
             PlayAxis(forward_slack, "forward_slack") if forward_slack else None
         )
+        # Direction-aware response model (control/response.py): when enabled it
+        # chooses each axis's slide instead of the slack models, and learns
+        # from the counts after every slide.
+        response = dict(self.config.get("response_model") or {})
+        self.response: DirectionalResponse | None = None
+        if response.get("enabled", False):
+            self.response = DirectionalResponse(response)
+        self._last_dir = {"fwd": 0, "left": 0}
+        self._kind = "first"
+        self._planned_slide = (0.0, 0.0)
+        self._response_plan: list[tuple[str, str, int, float]] = []
+        self.last_response: dict[str, str | None] = {"fwd": None, "left": None}
         # Count feedback: the arm's own mouse reports where it really went. The
         # main slide aims a little short and can stop early if the counts get
         # there first; a creep in the same direction then finishes the move
@@ -259,7 +272,7 @@ class MouseController:
             if remaining > self.position_tolerance_mm:
                 self.go_home()
 
-    def move_mouse_mm(self, forward_mm: float, left_mm: float) -> None:
+    def move_mouse_mm(self, forward_mm: float, left_mm: float, *, correction: bool = False) -> None:
         """Slide the mouse by a displacement measured in its own frame.
 
         ``forward_mm`` and ``left_mm`` are pad +x and +y at home. The mouse is
@@ -283,6 +296,9 @@ class MouseController:
         self.last_slide_mm = (0.0, 0.0)
         self.last_settle_error_mm = None
         self.last_counts = None
+        self._response_plan = []
+        self.last_response = {"fwd": None, "left": None}
+        self._kind = "correction" if correction else "first"
         for axis in (self.slack, self.forward_slack):
             if axis is not None:
                 axis.last = None
@@ -341,6 +357,13 @@ class MouseController:
             self.forward_slack.advance(forward_mm)
         if abs(requested[1]) > self.position_tolerance_mm:
             self._last_lateral_dir = 1 if left_mm > 0 else -1
+        for name, sent in (("fwd", forward_mm), ("left", left_mm)):
+            if abs(sent) > 0.05:
+                self._last_dir[name] = 1 if sent > 0 else -1
+        if self._response_plan and (forward_mm, left_mm) != self._planned_slide:
+            # Clipped or scaled after planning: learn from what was really sent.
+            sent_now = {"fwd": forward_mm, "left": left_mm}
+            self._response_plan = [(name, key, d, d * sent_now[name]) for name, key, d, _ in self._response_plan]
         if c0 is not None:
             self._finish_on_counts(c0, requested, stopped=stopped)
 
@@ -409,10 +432,14 @@ class MouseController:
         self, since: tuple[int, int, float], want: tuple[float, float], *, stopped: bool
     ) -> None:
         """Learn the slack from the slide's counted travel, then creep the rest of the way."""
-        if self.slack is not None or self.forward_slack is not None:
+        if self.response is not None or self.slack is not None or self.forward_slack is not None:
             # Learn from where the mouse stopped, not where it was still coasting.
             self.wait_counts_quiet()
         slid = self._counted_mm(since)
+        if self.response is not None:
+            counted = {"fwd": slid[0], "left": slid[1]}
+            for name, key, d, sent_along in self._response_plan:
+                self.response.update(key, sent_along, d * counted[name])
         if self.count_adapt_rate is not None:
             for axis in (self.slack, self.forward_slack):
                 if axis is not None and axis.adapt_rate > 0:
@@ -636,9 +663,32 @@ class MouseController:
             return None
         return {**update, "observed_left_mm": update["observed_mm"], "predicted_left_mm": update["predicted_mm"]}
 
+    def _response_command(self, forward_mm: float, left_mm: float) -> tuple[float, float]:
+        """Each axis's slide from the direction-aware response model."""
+        self._response_plan = []
+        out = {"fwd": forward_mm, "left": left_mm}
+        items = []
+        for name, want in (("fwd", forward_mm), ("left", left_mm)):
+            if abs(want) <= self.position_tolerance_mm:
+                continue
+            d = 1 if want > 0 else -1
+            items.append((name, class_key(self._kind, name, d, self._last_dir[name] != d), d, abs(want)))
+        sents = {name: self.response.command(key, w) for name, key, _, w in items}
+        for name, key, d, _ in items:
+            self._response_plan.append((name, key, d, sents[name]))
+            self.last_response[name] = key
+            out[name] = d * sents[name]
+        return out["fwd"], out["left"]
+
     def _slide_request(self, forward_mm: float, left_mm: float) -> tuple[float, float]:
         """Apply the lateral response and bound the resulting vector."""
         extra = 0.0
+        if self.response is not None:
+            sent_f, sent_l = self._response_command(forward_mm, left_mm)
+            scale = min(1.0, self.max_slide_mm / max(math.hypot(sent_f, sent_l), 1e-9))
+            self.last_lateral_extra_mm = scale * (sent_l - left_mm)
+            self._planned_slide = (scale * sent_f, scale * sent_l)
+            return self._planned_slide
         if self.slack is not None:
             sent = self.slack.command(left_mm, self.position_tolerance_mm)
             extra = sent - left_mm
@@ -694,6 +744,7 @@ class MouseController:
         for axis in (self.slack, self.forward_slack):
             if axis is not None:
                 axis.reset()
+        self._last_dir = {"fwd": 0, "left": 0}
 
     def click(self, *, on_pressed: Callable[[], None] | None = None) -> None:
         if self.virtual_click:

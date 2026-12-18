@@ -19,7 +19,7 @@ class FakeMouse:
         self.last_traj_s = 0.0
         self.last_settle_s = 0.0
 
-    def move_mouse_mm(self, forward_mm: float, left_mm: float) -> None:
+    def move_mouse_mm(self, forward_mm: float, left_mm: float, *, correction: bool = False) -> None:
         self.events.append(("move", forward_mm, left_mm))
 
     def click(self, *, on_pressed: object = None) -> None:
@@ -385,7 +385,7 @@ class CountingMouse(FakeMouse):
         self.view = [0.0, 0.0]
         self.history: list[tuple[float, tuple[float, float]]] = []
 
-    def move_mouse_mm(self, forward_mm: float, left_mm: float) -> None:
+    def move_mouse_mm(self, forward_mm: float, left_mm: float, *, correction: bool = False) -> None:
         super().move_mouse_mm(forward_mm, left_mm)
         self.view[0] += -left_mm * self.gain
         self.view[1] += -forward_mm * self.gain

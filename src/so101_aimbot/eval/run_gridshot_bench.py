@@ -49,7 +49,7 @@ TRACKED_PERCEPTION_KEYS = [
 TRACKED_ROBOT_KEYS = [
     "click_within_px", "short_move_px", "short_move_gain", "motion", "virtual_click",
     "lateral_deadband_mm", "lateral_gain", "lateral_ignore_radius_ratio", "max_slide_mm",
-    "lateral_slack", "forward_slack", "count_feedback",
+    "lateral_slack", "forward_slack", "count_feedback", "response_model",
 ]
 
 

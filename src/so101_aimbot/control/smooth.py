@@ -23,6 +23,7 @@ def smooth_robot_config(robot: dict[str, Any]) -> dict[str, Any]:
         "lateral_slack": None,
         "forward_slack": None,
         "count_feedback": None,
+        "response_model": None,
         "lateral_deadband_mm": {"same": 1.0, "reverse": 6.0, "max_extra_ratio": 0.5},
         "lateral_gain": 0.85,
         # Lower game sensitivity increases travel. Keep each individual slide
