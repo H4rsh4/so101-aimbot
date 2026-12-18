@@ -467,6 +467,7 @@ class PerceptionWorker(threading.Thread):
                     continue
                 perceive_started = time.perf_counter()
                 _, perception = self.pipeline.perceive(frame)
+                cursor = perception.cursor
                 self.pipeline.emit_bench_event(
                     "frame",
                     seq=seq,
@@ -474,6 +475,13 @@ class PerceptionWorker(threading.Thread):
                     detect_ms=1e3 * (time.perf_counter() - perceive_started),
                     n_targets=len(perception.targets),
                     skipped=False,
+                    # For the miss check (eval/miss_check.py): capture time on
+                    # the perf_counter clock the arm mouse's counts use, and
+                    # what was seen, as x:y:radius pixels.
+                    captured_pc=snap.captured_at,
+                    cursor_x=cursor.x if cursor is not None else None,
+                    cursor_y=cursor.y if cursor is not None else None,
+                    targets=";".join(f"{t.x:.1f}:{t.y:.1f}:{t.radius_px:.1f}" for t in perception.targets),
                 )
                 shared.publish(dataclasses.replace(snap, perception=perception))
         except BaseException as error:  # noqa: BLE001
@@ -979,6 +987,8 @@ class ControlWorker(threading.Thread):
             "target",
             target_id=rec.index,
             outcome=outcome,
+            # Press time of a click (perf_counter clock), for the miss check.
+            press_pc=self.pipeline.shared.last_click_at if outcome == "hit" else None,
             reason=reason,
             final_seq=snap.seq,
             final_dx_px=final_dx,

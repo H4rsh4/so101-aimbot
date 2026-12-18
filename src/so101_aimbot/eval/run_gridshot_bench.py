@@ -297,6 +297,16 @@ def main() -> None:
 
     # Only the first --duration seconds count toward the report.
     recorder.write_csvs(run_dir, until_s=duration_s)
+    counter = getattr(mouse, "counter", None) or getattr(mouse, "last_counter", None)
+    if counter is not None and hasattr(counter, "history"):
+        # The arm mouse's raw counts, on the perf_counter
+        # clock the frame and click logs use (eval/miss_check.py).
+        import csv as _csv
+
+        with (run_dir / "counts.csv").open("w", newline="", encoding="utf-8") as handle:
+            writer = _csv.writer(handle)
+            writer.writerow(["t_pc", "x", "y"])
+            writer.writerows(counter.history())
     meta: dict[str, Any] = {
         "run_id": run_id,
         "started": started.isoformat(timespec="seconds"),
