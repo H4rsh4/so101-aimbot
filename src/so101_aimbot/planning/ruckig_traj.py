@@ -54,12 +54,18 @@ def run_joint_trajectory(
     realtime: bool = True,
     synchronization: str = "phase",
     should_stop: Callable[[], bool] | None = None,
+    retarget: Callable[[list[float]], Sequence[float] | None] | None = None,
+    decel_scale: float = 1.0,
 ) -> bool:
     """Stream a four-joint trajectory in degrees.
 
     ``should_stop`` is checked after every sample; when it returns True the
     stream ends there and the servos hold that sample. Returns True if the
-    trajectory was stopped early.
+    trajectory was stopped early. ``retarget`` gets every sample too; when it
+    returns joint angles they become the new target and Ruckig continues
+    from the current position, velocity and acceleration (no stop).
+    ``decel_scale`` < 1 brakes each joint at that fraction of its
+    acceleration limit (it still accelerates at the full limit).
     """
     if dt_s <= 0.0:
         raise ValueError("dt_s must be positive")
@@ -78,6 +84,11 @@ def run_joint_trajectory(
     inp.target_velocity = [0.0] * DOFS
     inp.max_velocity = limits.velocity_deg_s
     inp.max_acceleration = limits.acceleration_deg_s2
+    if decel_scale < 1.0:
+        # Braking is negative acceleration for a joint moving up, positive for one moving down.
+        up = [t >= c for c, t in zip(inp.current_position, inp.target_position)]
+        inp.max_acceleration = [a if u else a * decel_scale for a, u in zip(limits.acceleration_deg_s2, up)]
+        inp.min_acceleration = [-a * decel_scale if u else -a for a, u in zip(limits.acceleration_deg_s2, up)]
     inp.max_jerk = limits.jerk_deg_s3
     inp.synchronization = SYNCHRONIZATION[synchronization]
 
@@ -90,6 +101,10 @@ def run_joint_trajectory(
         on_sample(list(out.new_position))
         if res == Result.Working and should_stop is not None and should_stop():
             return True
+        if res == Result.Working and retarget is not None:
+            new_target = retarget(list(out.new_position))
+            if new_target is not None:
+                inp.target_position = _values(new_target, "retarget")
         out.pass_to_input(inp)
         if realtime:
             next_t += float(dt_s)

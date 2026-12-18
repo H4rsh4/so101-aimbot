@@ -64,6 +64,8 @@ class MouseController:
         # jerk and acceleration: their time is set almost only by the jerk
         # limit (time ~ jerk^-1/3), and corrections are mostly short.
         self.short_deg = float(motion.get("short_deg", 0.0))
+        # Brake at this fraction of the acceleration limit (slides only).
+        self.decel_scale = float(motion.get("decel_scale", 1.0))
         jerk_scale = float(motion.get("short_jerk_scale", 1.0))
         accel_scale = float(motion.get("short_accel_scale", 1.0))
         self.limits_short = JointLimits(
@@ -161,6 +163,24 @@ class MouseController:
         # After a click, wait up to click_wait_down_s for the mouse to report
         # the button press, then click_after_down_s more, before moving.
         self.click_wait_down_s = float(feedback.get("click_wait_down_s", 0.15))
+        # Endpoint adjustment: late in a slide, once the mouse is sliding, the
+        # gap between commanded and counted travel is this slide's own slack
+        # and windup; the end of the slide is moved to want + beta * gap.
+        # beta (how much of the gap is left when the arm stops) is learned
+        # per axis from where the mouse really stopped.
+        adjust = dict(feedback.get("endpoint_adjust") or {})
+        self.adjust_enabled = bool(adjust.get("enabled", False))
+        self.adjust_at_mm = float(adjust.get("at_mm", 3.0))
+        self.adjust_at_frac = float(adjust.get("at_frac", 0.35))
+        self.adjust_max_mm = float(adjust.get("max_mm", 3.0))
+        self.adjust_min_moving = float(adjust.get("min_moving", 0.3))
+        beta = adjust.get("beta", 0.8)
+        self.adjust_beta = [float(b) for b in beta] if isinstance(beta, (list, tuple)) else [float(beta)] * 2  # (fwd, left)
+        self.adjust_beta_rate = float(adjust.get("beta_rate", 0.2))
+        # Record the mid-slide gap without changing the slide (for analysis).
+        self.adjust_measure_only = bool(adjust.get("measure_only", False))
+        self._adjust_info: dict[str, Any] | None = None
+        self._adjust_measure: dict[str, Any] | None = None
         self.last_click_seen: bool | None = None
         self.click_after_down_s = float(feedback.get("click_after_down_s", 0.005))
         self.creep_max_mm = float(feedback.get("max_creep_mm", 12.0))
@@ -353,14 +373,18 @@ class MouseController:
         start_xyz = self.commanded_xyz_mm()
         c0 = self.counter.read() if self.counter is not None else None
         should_stop = self._stop_when_counted(c0, requested) if use_counts and self.early_stop else None
+        self._adjust_info = None
+        retarget = None
+        if c0 is not None and self.adjust_enabled and not self.count_creep:
+            retarget = self._endpoint_adjuster(start_xyz, (forward_mm, left_mm), requested, c0)
         # A creep needs the slide settled on the joints (the counts go quiet
         # while the slack is still being taken up); without it the counts
         # may settle the slide (count_feedback.settle).
         settle_on_counts = (self.counter is not None and not self.count_creep
                             and self.count_settle == "counts")
         stopped = self._move_to(target, initial_deg=initial, should_stop=should_stop,
-                                settle_on_counts=settle_on_counts)
-        if stopped:
+                                settle_on_counts=settle_on_counts, retarget=retarget)
+        if stopped or self._adjust_info is not None:
             forward_mm, left_mm = self._mouse_delta_mm(start_xyz, self.commanded_xyz_mm())
         self.last_slide_mm = forward_mm, left_mm
         if self.slack is not None:
@@ -416,6 +440,67 @@ class MouseController:
             -(x - since[0]) * self.count_scale_x / self.counts_per_mm,
         )
 
+    def _endpoint_adjuster(
+        self,
+        start_xyz: np.ndarray,
+        plan: tuple[float, float],
+        want: tuple[float, float],
+        since: tuple[int, int, float],
+    ) -> Callable[[list[float]], Sequence[float] | None]:
+        """A retarget hook for the slide: once, late in the slide, re-aim its end on the counts."""
+        trigger = max(self.adjust_at_mm, self.adjust_at_frac * math.hypot(*plan))
+        state = {"done": False, "prev": (0.0, 0.0)}
+
+        def moving(got: tuple[float, float], prev: tuple[float, float], i: int) -> bool:
+            d = 1.0 if want[i] > 0 else -1.0
+            # Sliding now (>15 mm/s at 10 ms samples), or well under way.
+            return d * (got[i] - prev[i]) > 0.15 or d * got[i] >= self.adjust_min_moving * abs(want[i])
+
+        def retarget(q_cmd: list[float]) -> Sequence[float] | None:
+            if state["done"]:
+                return None
+            got = self._counted_mm(since)
+            prev, state["prev"] = state["prev"], got
+            sent = self._mouse_delta_mm(start_xyz, self.kinematics.forward(q_cmd).position_mm)
+            if math.hypot(plan[0] - sent[0], plan[1] - sent[1]) > trigger:
+                return None
+            # Armed: act at the first sample where every asked axis is sliding.
+            asked = [i for i in range(2) if abs(want[i]) > self.creep_tolerance_mm]
+            if not asked or not all(moving(got, prev, i) for i in asked):
+                return None
+            state["done"] = True
+            if self.adjust_measure_only:
+                self._adjust_measure = {"sent": sent, "got": got,
+                                        "speed": ((got[0] - prev[0]) / self.dt_s, (got[1] - prev[1]) / self.dt_s)}
+                return None
+            new_plan = list(plan)
+            lags = [0.0, 0.0]
+            for i in range(2):
+                if abs(want[i]) <= self.creep_tolerance_mm:
+                    continue
+                d = 1.0 if want[i] > 0 else -1.0
+                lags[i] = sent[i] - got[i]
+                goal = want[i] + self.adjust_beta[i] * lags[i]
+                limit = max(self.adjust_max_mm, 0.3 * abs(plan[i]))
+                goal = min(max(goal, plan[i] - limit), plan[i] + limit)
+                # Never back up: that would mean taking up the slack again.
+                if d * (goal - sent[i]) < 0:
+                    goal = sent[i]
+                new_plan[i] = goal
+            if max(abs(new_plan[0] - plan[0]), abs(new_plan[1] - plan[1])) < 0.05:
+                return None
+            target = self._mouse_target_xyz(new_plan[0], new_plan[1], base_xyz=start_xyz)
+            if not self._on_pad(target):
+                return None
+            ik_started = time.perf_counter()
+            q = self.kinematics.inverse(target, initial_deg=q_cmd, tolerance_mm=self.position_tolerance_mm)
+            self.last_ik_s += time.perf_counter() - ik_started
+            self._adjust_info = {"lag": lags, "plan": plan, "new_plan": tuple(new_plan),
+                                 "sent_final": tuple(new_plan)}
+            return q
+
+        return retarget
+
     def _stop_when_counted(
         self, since: tuple[int, int, float], want: tuple[float, float]
     ) -> Callable[[], bool]:
@@ -448,6 +533,16 @@ class MouseController:
             # Learn from where the mouse stopped, not where it was still coasting.
             self.wait_counts_quiet()
         slid = self._counted_mm(since)
+        info = self._adjust_info
+        if info is not None and not self.arm.dry_run:
+            # How much of the mid-slide gap was still there when the mouse stopped.
+            for i in range(2):
+                lag = info["lag"][i]
+                if abs(lag) > 0.5:
+                    seen = (info["sent_final"][i] - slid[i]) / lag
+                    if -0.5 <= seen <= 2.0:
+                        b = self.adjust_beta[i] + self.adjust_beta_rate * (seen - self.adjust_beta[i])
+                        self.adjust_beta[i] = min(max(b, 0.0), 1.5)
         if self.response is not None:
             counted = {"fwd": slid[0], "left": slid[1]}
             for name, key, d, sent_along in self._response_plan:
@@ -478,6 +573,12 @@ class MouseController:
             "creep_dy_mm": -crept[0],
             "creep_ms": 1e3 * creep_s,
             "early_stop": stopped,
+            "adjust_dx_mm": -(info["new_plan"][1] - info["plan"][1]) if info else 0.0,
+            "adjust_dy_mm": -(info["new_plan"][0] - info["plan"][0]) if info else 0.0,
+            "lag_dx_mm": -info["lag"][1] if info else None,
+            "lag_dy_mm": -info["lag"][0] if info else None,
+            "beta_fwd": self.adjust_beta[0],
+            "beta_left": self.adjust_beta[1],
             "scale_x": self.count_scale_x,
             "lag_ms": 1e3 * self.creep_lag_s,
             "stop_lag_ms": 1e3 * self.stop_lag_s,
@@ -717,9 +818,12 @@ class MouseController:
         self.last_lateral_extra_mm = scale * extra
         return scale * forward_mm, scale * left_mm
 
-    def _mouse_target_xyz(self, forward_mm: float, left_mm: float) -> np.ndarray:
-        """Contact-height point reached by a mouse-frame move from the current goal."""
-        rel = self.commanded_xyz_mm()[:2] - self.pan_axis_xy_mm
+    def _mouse_target_xyz(
+        self, forward_mm: float, left_mm: float, *, base_xyz: np.ndarray | None = None
+    ) -> np.ndarray:
+        """Contact-height point reached by a mouse-frame move from the current goal (or ``base_xyz``)."""
+        base = self.commanded_xyz_mm() if base_xyz is None else base_xyz
+        rel = base[:2] - self.pan_axis_xy_mm
         r0 = math.hypot(rel[0], rel[1])
         phi0 = math.atan2(rel[1], rel[0])
         cos_h = math.cos(self._mouse_heading_rad)
@@ -817,6 +921,7 @@ class MouseController:
         initial_deg: Sequence[float] | None = None,
         should_stop: Callable[[], bool] | None = None,
         settle_on_counts: bool = False,
+        retarget: Callable[[list[float]], Sequence[float] | None] | None = None,
     ) -> bool:
         """Stream a trajectory to a pad point and settle. True if ``should_stop`` ended it early."""
         target = np.asarray(xyz_mm, dtype=float).reshape(3)
@@ -847,6 +952,9 @@ class MouseController:
             realtime=not self.arm.dry_run,
             synchronization=self.synchronization,
             should_stop=should_stop,
+            retarget=retarget,
+            decel_scale=self.decel_scale if (retarget is not None or should_stop is not None or settle_on_counts
+                                             or initial_deg is not None) else 1.0,
         )
         streamed = time.perf_counter()
         if settle_on_counts and not self.arm.dry_run:

@@ -132,3 +132,28 @@ def test_drift_on_the_other_axis_is_pulled_back(move: tuple[float, float]) -> No
     # An 8 degree turn puts ~1.8 mm of a 13 mm move on the other axis.
     assert plant.forward_mm() - f0 == pytest.approx(move[0], abs=0.9)
     assert plant.left_mm() - l0 == pytest.approx(move[1], abs=0.9)
+
+
+@pytest.mark.parametrize("want", [12.0, -14.0, 9.0])
+def test_endpoint_adjustment_lands_despite_a_wrong_slack_model(want: float) -> None:
+    def landing(adjust: bool) -> float:
+        plant = SlackMouse(width_mm=7.0)
+        mouse = _mouse(plant, creep=False, endpoint_adjust={"enabled": adjust, "beta": 1.0})
+        mouse.move_mouse_mm(0.0, -want)  # load the slack the other way
+        start = plant.left_mm()
+        mouse.move_mouse_mm(0.0, want)
+        return plant.left_mm() - start
+
+    assert abs(landing(False) - want) > 3.0  # the model thinks the slack is 3 mm
+    assert landing(True) == pytest.approx(want, abs=0.6)
+
+
+def test_endpoint_adjustment_never_backs_up() -> None:
+    plant = SlackMouse(width_mm=0.0)
+    mouse = _mouse(plant, creep=False, endpoint_adjust={"enabled": True, "beta": 1.0, "max_mm": 20.0})
+    mouse.slack_width_mm = 8.0  # expects slack that is not there: the slide overshoots
+    mouse.move_mouse_mm(0.0, -10.0)
+    start = plant.left_mm()
+    mouse.move_mouse_mm(0.0, 10.0)
+    # It cannot undo travel already made, but it stops the slide where it is.
+    assert 10.0 <= plant.left_mm() - start < 10.0 + 8.0

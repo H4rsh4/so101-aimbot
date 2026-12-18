@@ -85,6 +85,14 @@ count_feedback:
   # only after 25+ mm slides, and that round had 2 misses.
   settle: joints
   settle_min_s: 0.03
+  # Endpoint adjustment (re-aim the slide late, from the commanded-vs-counted
+  # gap): off. On the arm (2026-12-18) it raised first-move landing error from
+  # ~2.1 to ~3.5 mm and time from ~240 to ~290 ms: most of the mid-slide gap
+  # closes after the arm stops (final gap ~ 0.34 x gap - 1.24 mm, R^2 0.51),
+  # and that fit predicts no better than the response model already does.
+  endpoint_adjust:
+    enabled: false
+    beta: [0.57, 0.40]
   device: VID_1038&PID_183A
   counts_per_inch: 800
   # Game mm per counted mm sideways, as the screen measured it in 011043 and
@@ -165,6 +173,14 @@ motion:
   short_deg: 2.0
   short_jerk_scale: 2.0
   short_accel_scale: 1.5
+  # Brake at this fraction of the acceleration limit (full acceleration on
+  # the way up). The joints barely ring after a slide; the mouse trails the
+  # arm through the holder's give and catches up 40-140 ms after the stop.
+  # Bench A/B 2026-12-18 (20 long slides each): x1.0 241 ms to still / 2.34 mm
+  # landing error, x0.3 238 ms / 1.84 mm, x0.15 257 ms / 1.80 mm. In the game
+  # x0.3 did not carry over (081502, 081550: first moves 2.40 vs 2.35 mm,
+  # corrections 1.47 vs 1.37 mm, 4,200 and 4,500), so it is off.
+  decel_scale: 1.0
 virtual_click: false
 gripper:
   open: 3.0
