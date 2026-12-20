@@ -31,3 +31,14 @@ outputs/sim/
 outputs/bench/*/video/
 outputs/trial_check/
 outputs/lateral_probe/
+
+# Local scratch
+.tmp/
+
+# Experiment nets; configs/robot.yaml uses response_net_20261218d.npz
+configs/response_net_*.npz
+!configs/response_net_20261218d.npz
+
+# Round logs are published as release assets, not committed
+outputs/bench/*/
+outputs/click_bench/
