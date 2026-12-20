@@ -1,180 +1,118 @@
 # SO-101 Aimbot
 
-An SO-101 robot arm plays [Gridshot](https://aimcrane.com/aim-trainer) by physically moving and clicking a real mouse. A camera or screen capture watches the game, and the arm moves the mouse to hit targets.
+An SO-101 robot arm plays the Gridshot aim trainer by moving and clicking a
+real mouse. It reads the game from a screen capture, moves the mouse with
+inverse kinematics and jerk-limited joint trajectories, presses the button
+with its gripper, and checks where the mouse went from the mouse's own sensor.
 
-https://github.com/user-attachments/assets/660e74f2-c655-4cd9-9b6b-d23495c479ea
+![The arm playing a Gridshot round](docs/media/gridshot-round.gif)
 
-## Method
+Round `20261218_124652`, game on a laptop screen: 6,200 points, 63 hits,
+1 miss, 470 ms per hit. [Full 34 s video](docs/media/gridshot-round.mp4).
 
-1. **Perception**: grab a frame, find the game screen, then detect the targets and the cursor. Pick the target nearest the cursor.
-2. **Planning**: convert the target-to-cursor offset from pixels to millimetres of mouse travel, then solve inverse kinematics and build a smooth joint trajectory with [Ruckig](https://github.com/pantor/ruckig)
-3. **Control**: move the arm, take a fresh frame to correct any error, then click with the gripper
+## Results
 
-Perception and control run on separate threads so a new frame is always ready as soon as the arm stops
+AimCrane Gridshot, 30 s rounds, medium targets. Score = 100 × hits × accuracy.
 
-## Setup
+| | Score |
+|---|---|
+| First version, Dec 9 (5 rounds, `outputs/scores.csv`, [video](https://github.com/user-attachments/assets/660e74f2-c655-4cd9-9b6b-d23495c479ea)) | 4,600 – 5,100, no misses |
+| People playing by hand (best of 4) | 6,622 |
+| This version, best round (`20261218_110558`) | **6,700**, 67 hits, no misses |
+| This version, all 21 rounds with the final settings | 5,202 – 6,500, mean 5,990 |
 
-Requires [Python](https://www.python.org/downloads) and [Pixi](https://pixi.prefix.dev/latest). From the project root:
+The Dec 9 version ran on a different desk, monitor and laptop, so the first and
+last rows are not a controlled comparison. The rows below are all on one arm and
+desk, in the order the changes were made. Every round's logs are in the
+[bench logs release](https://github.com/H4rsh4/so101-aimbot/releases/tag/bench-logs-2026-12-16-18); `outputs/bench/runs_summary.csv` has one row per round.
 
-```bash
-pixi install
-```
+| Change | Rounds | Score |
+|---|---|---|
+| First round with the real game | `20261216_201459` | 2,900 |
+| Fixed allowance for sideways slack | `20261216_201847` | 3,400 |
+| Slack modelled as a play operator, learned online | `20261218_003819` | 3,800 |
+| Clicks and corrections decided on the mouse's own counts | `20261218_012513`, `012913`, `013819` | 4,700, 4,800, 4,600 |
+| Faster short slides and settling | `20261218_020031`, `020116` | 5,200, 4,069 |
+| Small neural net chooses each slide, vs. linear model | `20261218_100240` – `100613` | 5,000 – 5,800 vs 4,000 – 4,400 |
+| Net retrained on its own rounds, final settings | `20261218_114956` – `124652` (21 rounds) | 5,202 – 6,500 |
 
-1. **Frame source**: in `configs/camera.yaml`, set `source` to `clip` (a recording, with `clip_path`), `webcam`, or `display` (`index` picks the monitor).
-2. **Robot**: set `port` and `robot_id` in `configs/robot.yaml`, then calibrate:
-   ```bash
-   pixi run lerobot-find-port
-   pixi run lerobot-calibrate --robot.type=so101_follower --robot.port=<PORT> --robot.id=<ROBOT_ID>
-   ```
-3. **Teach home**: place the arm so the gripper holds the mouse at its rest spot on the pad, then save that pose as home:
-   ```bash
-   pixi run python scripts/run_calibration.py --teach-home
-   ```
-4. **Mouse calibration**: set `cursor_px_per_inch` in `configs/mouse.yaml` (cursor pixels per inch of mouse travel).
+From `20261218_090255` the game ran on a 1920×1080 monitor instead of
+2560×1440, and from `20261218_122909` on the laptop's own screen.
+
+## How it works
+
+![Perception, planning and control loop](docs/media/system-loop.png)
+
+- **Perception.** Grab the game canvas, find the target spheres by colour, take
+  the crosshair at the centre and pick the next target.
+- **Planning.** Convert the pixel offset to millimetres of mouse travel from the
+  game's field of view and sensitivity and the mouse's CPI. Solve inverse
+  kinematics with Pinocchio, then stream a jerk-limited, phase-synchronised
+  joint trajectory from Ruckig to the servos at 100 Hz.
+- **Click.** A moving jaw on the gripper presses the mouse button. The gripper
+  waits at a ready position and reopens as soon as the mouse reports the press.
+- **Mouse feedback.** The arm's mouse is also read directly through Windows Raw
+  Input. After the first move the pipeline clicks or corrects from those counts
+  instead of waiting for a new frame, and takes up to three targets from one
+  frame, since Gridshot's spheres do not move.
+- **Mouse response model.** The pan joint loses 6–7 mm of travel when a
+  sideways slide reverses. A small MLP ensemble predicts how far the mouse will
+  really go from the slide sent and the two before it on that axis, and the
+  controller inverts it to choose each slide. A linear model per move class,
+  updated online with recursive least squares, is the fallback.
+
+Tools built along the way: a simulator that runs the real pipeline against
+simulated servos and the real game (`pixi run sim`), trial recording with the
+game screen and two cameras synced to the logs (`pixi run trial`), a lateral
+slack probe, a click-timing bench and a missed-click checker. See
+[docs/usage.md](docs/usage.md).
+
+## Hardware
+
+- SO-101 follower arm, driven through [LeRobot](https://github.com/huggingface/lerobot)
+- Clicker jaw that presses the mouse button: `assets/Moving_Jaw_SO101_Clicker.stl`
+- SteelSeries USB mouse at 800 CPI on a mouse pad
+- Windows 11 with Chrome running [AimCrane](https://aimcrane.com/aim-trainer)
 
 ## Run
 
-```bash
-pixi run main
-```
-
-## Components
-
-Perception viewer. Shows the raw frame and an overlay of targets and the cursor. Press `q` to quit:
+Requires [Pixi](https://pixi.prefix.dev/latest/) and Windows for the live game.
 
 ```bash
-pixi run perception
+pixi install
+pixi run sim --duration 30          # no arm: simulated arm and game
+pixi run play                       # the arm plays one AimCrane round
+pixi run -e dev test                # tests
 ```
 
-Robot calibration - teach home from the current pose, or set max radius:
+Set `port` in `configs/robot.yaml` first. [docs/usage.md](docs/usage.md)
+covers calibration, recording trials and the measurement tools.
 
-```bash
-pixi run python scripts/run_calibration.py --teach-home
-pixi run python scripts/run_calibration.py --max-radius-mm 40
+## Layout
+
+```
+src/so101_aimbot/
+  perception/   capture, target and cursor detection
+  planning/     pixels to mm, kinematics, Ruckig trajectories
+  control/      arm and mouse control, raw mouse counts, slack and response models
+  game/         AimCrane automation
+  eval/         bench runner, logs, trial recording and review, probes, fits
+  sim/          simulated servos, mouse, game and screen
+configs/        robot, perception, game and model settings
+outputs/bench/  runs_summary.csv, one row per round
+project-docs/   reports and slides on the first version
 ```
 
-Gripper open / closed calibration. Disables gripper torque so you can move it by hand, then writes `gripper.open` / `gripper.closed` into `configs/robot.yaml`:
+## Contributors
 
-```bash
-pixi run python scripts/run_gripper_calibration.py
-pixi run python scripts/run_gripper_calibration.py --test-click
-pixi run python scripts/run_gripper_calibration.py --open 70 --closed 5
-```
+Harsha Addagada, Joshua Cabebe, Natiq Ghafoor and Varun Mange. The first
+version is at [heavydriver/so101-aimbot](https://github.com/heavydriver/so101-aimbot);
+this repository keeps its history.
 
-Arm test:
+## Acknowledgements
 
-```bash
-pixi run python scripts/run_arm_smoke.py
-```
-
-Set `port` and `dry_run: false` in `configs/robot.yaml` to talk to a real SO-101.
-
-## Benchmarks (no arm needed)
-
-Measure where the time per target goes. Results print to the terminal and are
-saved under `outputs/bench/`.
-
-```bash
-pixi run bench-perception            # perception stages on synthetic Gridshot frames
-pixi run bench-motion                # predicted arm move times from a dry-run sweep
-pixi run bench-budget                # combine both into time per target and a projected score
-```
-
-`bench-perception` times capture, detection, selection and planning, and on
-synthetic frames scores detection against the known answer. For real numbers,
-open Gridshot on the captured monitor and start a round during the countdown:
-
-```bash
-pixi run bench-perception --source display --scales 1 0.5 --save-frames 20
-pixi run bench-perception --source frames --frames-dir outputs/bench/frames_<stamp>
-```
-
-`bench-motion` runs the real `MouseController` against a dry-run arm. The
-streamed time (samples x `dt_s`) is a lower bound for the same move on the arm.
-It also reports how far the mouse leaves the pad plane mid-slide and which pad
-directions IK cannot reach. `--limits-scale 1 2 4` shows what raising the
-limits in `configs/robot.yaml` would buy.
-
-`bench-budget` tags each line as measured, config or assumed. Settle time and
-gripper travel are assumptions (`--settle-s`, `--gripper-s`) until measured on
-the arm. On the arm, `pixi run main` prints a `[stats]` line on exit with
-average frame age, trajectory and settle time per move.
-
-Results measured before the switch to the centre crosshair are kept in
-[docs/benchmarks/baseline-0414167/](docs/benchmarks/baseline-0414167/README.md).
-
-## Simulator (no arm needed)
-
-`pixi run sim` plays a timed Gridshot game with the real pipeline, planner,
-`MouseController` and `ArmController`. Only the servos, the mouse sensor, the
-game and the screen are simulated (see `src/so101_aimbot/sim/world.py`). It
-writes the same run folder as `gridshot-bench`, under `outputs/sim/`, plus
-`game.json` with the game's own count of hits and misses.
-
-```bash
-pixi run sim --duration 30
-pixi run sim --show                                            # live window; q stops early
-pixi run sim --video                                           # save sim.mp4 in the run folder
-pixi run sim --gain-scale-x 1.2 --note "x gain 20% high"       # inject a calibration error
-pixi run sim --robot motion.synchronization=time               # override configs/robot.yaml
-pixi run sim --perception respawn_wait_s=0                     # override configs/perception.yaml
-pixi run sim --help                                            # every simulator setting
-```
-
-The viewer shows the robot's view (detections, chosen target, centre check,
-hit and miss flashes), the mouse pad from above with the mouse's path (orange
-where it lifted off), and the arm from the side with a zoomed mouse-height
-gauge. Drawing slows the run by about 3%, so leave it off when comparing times.
-
-Use it to compare strategies and to catch bugs before arm time, not to predict
-the arm's score.
-
-### The simulated arm on the real game
-
-```bash
-pixi run sim --game aimcrane            # one 30 s round of the real AimCrane Gridshot
-pixi run sim --game aimcrane --video    # and record the viewer (no live window: it would take focus)
-```
-
-This opens https://aimcrane.com/aim-trainer in your installed Chrome, picks the
-settings in `configs/aimcrane.yaml` (Gridshot, 30 s, Medium, Call of Duty at
-sens 5: 0.033 deg per count, 80 deg FOV), finds the canvas on screen, and works
-out the planner's scales from those settings, the canvas size and the
-simulated mouse's resolution (`--mouse-cpi`, default 800), so nothing is
-calibrated by hand and `configs/mouse.yaml` is left alone. It then takes
-pointer lock with a real click and plays one round: the game, its hit judging,
-the display and the screen capture are real; only the arm, servos and mouse
-sensor are simulated, and the mouse's counts and clicks are sent as Windows
-input. The official result is read off the page into `game.json`, with a
-screenshot in `aimcrane_result.png`.
-
-A run takes over your mouse and screen for about 45 s: keep your hands off,
-and press Escape to end early. The virtual mouse only sends input while the
-game holds pointer lock (the cursor is hidden) and switches itself off for good
-the first time the cursor shows. Windows only. Capture time, target size, move lengths, click time and the
-wait after a click are set from the team's logged runs; servo behaviour,
-display latency and mouse lift-off distance are assumptions.
-
-## Fitting the mouse gain
-
-Each move logged by `gridshot-bench` (and `sim`) records the signed offset it
-was asked to remove and the command it sent; the next offset seen for the
-same target is what it left over. `fit-calibration` fits the gain from that:
-
-```bash
-pixi run fit-calibration outputs/bench/<run> [more runs...]
-```
-
-It prints the fitted `cursor_px_per_inch_x/y` next to the configured values,
-how much each direction over- or undershoots, whether the gain changes with
-move size, and the first-move hit rate the fitted gains should give. Runs
-logged before these fields existed (2026-12-12) give no samples.
-
-Tests:
-
-```bash
-pixi run test
-pixi run -e dev pytest tests/perception
-pixi run -e dev pytest tests/planning
-pixi run -e dev pytest tests/control
-```
+[LeRobot](https://github.com/huggingface/lerobot) (SO-101 driver),
+[Pinocchio](https://github.com/stack-of-tasks/pinocchio),
+[Ruckig](https://github.com/pantor/ruckig) and
+[AimCrane](https://aimcrane.com/aim-trainer). The SO-101 URDF in `assets/so101/` is
+from [TheRobotStudio/SO-ARM100](https://github.com/TheRobotStudio/SO-ARM100).
