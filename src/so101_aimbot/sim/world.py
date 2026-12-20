@@ -18,7 +18,7 @@ modelled here, and nothing else:
 * Display: frames show the world as it was ``display_latency_s`` ago, and a
   grab takes ``capture_s``.
 
-Defaults are set from the team's logged runs where those measured something
+Defaults are set from the first version's logged runs where those measured something
 (capture time, target size and move lengths) and are marked as assumptions
 otherwise. The point is to exercise the real code and compare strategies, not
 to predict the arm's numbers.
@@ -53,7 +53,7 @@ class SimConfig:
     grid_rows: int = 3
     # Grid spacing and target radius at the screen centre. Horizontal step is
     # 1.7x vertical, measured on real Gridshot frames (192 vs 113 px). The
-    # absolute size matches the team's logged runs: radius ~44 px and
+    # absolute size matches the first version's logged runs: radius ~44 px and
     # first-move clusters near 125 px (one row) and 210-260 px.
     grid_step_x_px: float = 213.0
     grid_step_y_px: float = 125.0

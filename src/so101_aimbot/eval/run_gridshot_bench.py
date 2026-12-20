@@ -69,7 +69,7 @@ def parse_args() -> argparse.Namespace:
                              "aimcrane: open and start AimCrane from configs/aimcrane.yaml.")
     parser.add_argument("--mouse-cpi", type=float, default=800.0,
                         help="Counts per inch of the mouse the arm holds, for --game aimcrane "
-                             "(default 800: the team's SteelSeries mouse; forward slides on "
+                             "(default 800: the SteelSeries mouse on the arm; forward slides on "
                              "the arm read 740-791 counts per inch).")
     parser.add_argument("--mouse-cpi-x", type=float, default=None,
                         help="Counts per inch the game actually sees on sideways (cursor x) "

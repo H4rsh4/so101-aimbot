@@ -1,7 +1,7 @@
 port: COM9
 dry_run: false
-robot_id: team-11
-# LeRobot reads <calibration_dir>/<robot_id>.json; the team's file is in configs/.
+robot_id: so101
+# LeRobot reads <calibration_dir>/<robot_id>.json: configs/so101.json.
 calibration_dir: configs
 urdf_path: assets/so101/so101_new_calib.urdf
 target_frame: gripper_frame_link

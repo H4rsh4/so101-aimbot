@@ -9,7 +9,7 @@ pixi install
 ```
 
 Set `port` in `configs/robot.yaml` (`pixi run lerobot-find-port` finds it).
-LeRobot reads the arm's calibration from `configs/team-11.json`
+LeRobot reads the arm's calibration from `configs/so101.json`
 (`calibration_dir` and `robot_id` in `configs/robot.yaml`). To calibrate another
 arm:
 

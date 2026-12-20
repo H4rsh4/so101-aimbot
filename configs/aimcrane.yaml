@@ -7,11 +7,11 @@ mode: Gridshot
 length_s: 30               # 30 or 60
 target_size: Medium        # Small, Medium or Large
 # "Match my game sens" profile, as named on the page, and its sensitivity.
-# Call of Duty at 5 is 0.033 deg per count with an 80 deg FOV, as in the team's
-# runs. Set match_game to null for the page defaults (CS2 at 1.5, 106 deg).
+# Call of Duty at 5 is 0.033 deg per count with an 80 deg FOV, as in the first
+# version's runs. Set match_game to null for the page defaults (CS2 at 1.5, 106 deg).
 match_game: Call of Duty (MW / Warzone)
 # 4 since 2026-12-18: against 3.5 (5,967 vs 5,700) and 4.5 (5,867 vs 5,733)
-# with the travel net; the team's runs used 5.
+# with the travel net; the first version used 5.
 sensitivity: 4
 # Game canvas width in physical pixels (16:9). null fills most of the maximized
 # window (92% of its width or 82% of its height). Capped to fit the window:

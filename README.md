@@ -100,7 +100,6 @@ src/so101_aimbot/
   sim/          simulated servos, mouse, game and screen
 configs/        robot, perception, game and model settings
 outputs/bench/  runs_summary.csv, one row per round
-project-docs/   reports and slides on the first version
 ```
 
 ## Contributors
