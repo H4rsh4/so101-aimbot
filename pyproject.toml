@@ -3,6 +3,8 @@ name = "so101-aimbot"
 version = "0.1.0"
 description = "SO-101 robotic arm playing Gridshot via perception → planning → control"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "lerobot[feetech]>=0.6.0, <0.7.0",
