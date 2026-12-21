@@ -4,7 +4,7 @@ Benchmarks measured on commit `0414167` ("small fixes"), plus the uncommitted
 bench scripts and pipeline timing in `local-changes-at-baseline.patch`. On this
 code the crosshair is found by searching every frame with `detect_cursor`.
 
-the `speed-up` branch of heavydriver/so101-aimbot (PR #2, merged into its `main` on 2026-12-03)
+The `speed-up` branch of heavydriver/so101-aimbot (PR #2, merged into its `main` on 2026-12-03)
 replaced that search with `cursor_mode: center`. That mode takes the crosshair
 to be the frame centre, and `center_on_target` checks whether that spot is
 purple. These files are kept so the change can be justified with numbers.
