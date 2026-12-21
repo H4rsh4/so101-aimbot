@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="990" height="324" viewBox="0 0 990 324" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#3d444d"/>
+    </marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#257de0"/>
+    </marker>
+  </defs>
+  <rect width="990" height="324" fill="#ffffff"/>
+
+  <g fill="#f6f8fa" stroke="#57606a" stroke-width="1.25">
+    <rect x="20" y="115" width="150" height="80" rx="6"/>
+    <rect x="240" y="30" width="190" height="95" rx="6"/>
+    <rect x="505" y="30" width="220" height="95" rx="6"/>
+    <rect x="800" y="30" width="175" height="95" rx="6"/>
+    <rect x="825" y="185" width="125" height="80" rx="6"/>
+  </g>
+  <rect x="495" y="185" width="240" height="80" rx="6" fill="#eef5fd" stroke="#257de0" stroke-width="1.25"/>
+
+  <g fill="#1f2328" font-size="16.5" font-weight="bold" text-anchor="middle">
+    <text x="95" y="142">AimCrane</text>
+    <text x="335" y="56">Perception</text>
+    <text x="615" y="56">Planning</text>
+    <text x="887.5" y="56">SO-101 arm</text>
+    <text x="887.5" y="215">Mouse</text>
+    <text x="615" y="212">Mouse feedback</text>
+  </g>
+  <g fill="#57606a" font-size="14" text-anchor="middle">
+    <text x="95" y="163">Gridshot in Chrome</text>
+    <text x="95" y="182">30 s rounds</text>
+    <text x="335" y="78">targets by colour</text>
+    <text x="335" y="97">crosshair at centre</text>
+    <text x="335" y="116">up to 3 targets a frame</text>
+    <text x="615" y="78">px → mm of mouse travel</text>
+    <text x="615" y="97">response model → slide</text>
+    <text x="615" y="116">Pinocchio IK + Ruckig</text>
+    <text x="887.5" y="84">slides the mouse</text>
+    <text x="887.5" y="104">jaw presses the button</text>
+    <text x="887.5" y="240">USB, 800 CPI</text>
+    <text x="615" y="234">Raw Input counts</text>
+    <text x="615" y="253">on target: click, else correct</text>
+  </g>
+
+  <g fill="none" stroke="#3d444d" stroke-width="1.5">
+    <path d="M95,115 V77.5 H238" marker-end="url(#a)"/>
+    <path d="M430,77.5 H503" marker-end="url(#a)"/>
+    <path d="M725,77.5 H798" marker-end="url(#a)"/>
+    <path d="M887.5,125 V183" marker-end="url(#a)"/>
+    <path d="M887.5,265 V294 H95 V197" marker-end="url(#a)"/>
+  </g>
+  <g fill="none" stroke="#257de0" stroke-width="1.5">
+    <path d="M825,225 H737" marker-end="url(#b)"/>
+    <path d="M615,185 V127" marker-end="url(#b)"/>
+  </g>
+
+  <g fill="#57606a" font-size="13" text-anchor="middle">
+    <text x="167" y="69">screen capture</text>
+    <text x="467" y="53">target</text>
+    <text x="467" y="69">offset, px</text>
+    <text x="762" y="53">joints,</text>
+    <text x="762" y="69">100 Hz</text>
+    <text x="490" y="314">cursor moves on screen; the next frame is read</text>
+  </g>
+  <g fill="#57606a" font-size="13" text-anchor="start">
+    <text x="897" y="159">slide, click</text>
+  </g>
+  <g fill="#1b64be" font-size="13" text-anchor="middle">
+    <text x="781" y="217">counts</text>
+  </g>
+  <g fill="#1b64be" font-size="13" text-anchor="start">
+    <text x="625" y="161">click or correct</text>
+  </g>
+</svg>

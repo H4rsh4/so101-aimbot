@@ -119,6 +119,14 @@ pixi run bench-report outputs/bench/<run>   # summary and figures for a logged r
 Results measured before the switch to the centre crosshair are in
 [benchmarks/baseline-0414167/](benchmarks/baseline-0414167/README.md).
 
+The README's score figure is redrawn from the
+[bench logs release](https://github.com/H4rsh4/so101-aimbot/releases/tag/bench-logs-2026-12-16-18)
+unzipped into `outputs/`:
+
+```bash
+pixi run -e dev python scripts/plot_score_history.py
+```
+
 ## Components
 
 ```bash
